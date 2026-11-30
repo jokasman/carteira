@@ -684,6 +684,7 @@ class MainActivity : ComponentActivity() {
     var showClosedBudgets by remember { mutableStateOf(false) }
     var showArchivedBudgets by remember { mutableStateOf(false) }
     var budgetMenuExpanded by remember { mutableStateOf(false) }
+    var budgetReportBusy by remember { mutableStateOf(false) }
     var pendingCsvImport by remember { mutableStateOf<ParsedBankCsv?>(null) }
     var csvImportAccountId by remember { mutableLongStateOf(0L) }
     var csvImportError by remember { mutableStateOf<String?>(null) }
@@ -790,6 +791,28 @@ class MainActivity : ComponentActivity() {
     }
     fun addMovement(budgetId: Long? = null) { pendingEdit = null; movementBudgetId = budgetId; dialog = "movimento" }
     fun editMovement(value: FinanceTransaction) { pendingEdit = value; movementBudgetId = null; dialog = "movimento" }
+    fun shareBudgetsReport(){
+        if(budgetReportBusy) return
+        val month=selectedBudgetMonth
+        val rows=visibleSortedBudgets(budgets,closedKeys,accountTx,budgetPeriods,month,budgetSort,showClosedBudgets,showArchivedBudgets).map{b->
+            BudgetReportRow(b.name,budgetLimitFor(b,budgetPeriods,month),budgetSpent(b,accountTx,month),(b.id to month) in closedKeys,!budgetVisibleInMonth(b,month))
+        }
+        val filterSummary=listOf(
+            if(showClosedBudgets)"com fechados" else "sem fechados",
+            if(showArchivedBudgets)"com arquivados" else "sem arquivados"
+        ).joinToString(", ")
+        val label=monthLabel(month)+if(month==currentMonthStart())" · situação atual" else ""
+        budgetReportBusy=true
+        coroutineScope.launch {
+            try {
+                val file=withContext(Dispatchers.IO){buildBudgetsReportPdf(context,activeAccount?.name,label,filterSummary,budgetSort,rows)}
+                sharePdfToWhatsApp(context,file)
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                android.widget.Toast.makeText(context,"Não foi possível gerar o relatório: ${e.message?:e.javaClass.simpleName}",android.widget.Toast.LENGTH_LONG).show()
+            } finally { budgetReportBusy=false }
+        }
+    }
     val activeBudget = budgets.firstOrNull { it.id == activeBudgetId }
     val canAddBudgetMovement = activeBudget != null && selectedBudgetMonth == currentMonthStart() && budgetVisibleInMonth(activeBudget, selectedBudgetMonth) && (activeBudget.id to selectedBudgetMonth) !in closedKeys
     val pageTitle = if (section == "DetalheOrçamento") activeBudget?.name ?: "Orçamento" else section
@@ -800,6 +823,11 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick={openCsvPicker()},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.FileOpen,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("CSV",color=Green)}
                 TextButton(onClick={openClassificationPicker()},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.AssignmentTurnedIn,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("Resposta",color=Green)}
             } else if(section=="Orçamentos") Box {
+              Row(verticalAlignment=Alignment.CenterVertically){
+                IconButton(onClick={shareBudgetsReport()},enabled=!budgetReportBusy,modifier=Modifier.size(40.dp)){
+                    if(budgetReportBusy) CircularProgressIndicator(Modifier.size(18.dp),color=Green,strokeWidth=2.dp)
+                    else Icon(Icons.Default.PictureAsPdf,"Partilhar relatório PDF dos orçamentos",tint=Green)
+                }
                 TextButton(onClick={budgetMenuExpanded=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){
                     Icon(Icons.Default.Sort,null,tint=Green);Spacer(Modifier.width(4.dp))
                     Text(budgetSort+if(showClosedBudgets||showArchivedBudgets)" · filtros" else "",color=Green)
@@ -813,7 +841,10 @@ class MainActivity : ComponentActivity() {
                     Text("Filtros",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
                     DropdownMenuItem(text={Text("Mostrar fechados")},leadingIcon={Checkbox(showClosedBudgets,null)},onClick={showClosedBudgets=!showClosedBudgets})
                     DropdownMenuItem(text={Text("Mostrar arquivados")},leadingIcon={Checkbox(showArchivedBudgets,null)},onClick={showArchivedBudgets=!showArchivedBudgets})
+                    HorizontalDivider()
+                    DropdownMenuItem(text={Text("Partilhar relatório PDF")},leadingIcon={Icon(Icons.Default.PictureAsPdf,null,tint=Green)},onClick={budgetMenuExpanded=false;shareBudgetsReport()})
                 }
+              }
             } else if(section!="DetalheOrçamento") IconButton(onClick={addMovement(if(section=="DetalheOrçamento")activeBudgetId else null)}) { Icon(Icons.Default.Add, "Novo movimento", tint=Green) }
         }
     }, bottomBar={ NavigationBar(containerColor=Color.White) {
@@ -822,7 +853,7 @@ class MainActivity : ComponentActivity() {
         }
     } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas")||(section=="DetalheOrçamento"&&canAddBudgetMovement)) FloatingActionButton(onClick={when(section){"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
         when(section) {
-            "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"})
+            "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name)
             "Contas" -> AccountsPage(Modifier.padding(pad), accounts, transactions, activeAccount?.id, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()}, {pendingAccountEdit=null;dialog="conta"}, {pendingAccountEdit=it;dialog="editar-conta"}, {bankDialogAccount=it})
             "Orçamentos" -> BudgetsPage(Modifier.padding(pad), budgets, closedKeys, accountTx, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, budgetSort, showClosedBudgets, showArchivedBudgets, {showClosedBudgets=it}, {pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}, {budget->addMovement(budget.id)}, {budget->activeBudgetId=budget.id;section="DetalheOrçamento"}, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)})
             "DetalheOrçamento" -> BudgetDetailPage(Modifier.padding(pad), activeBudget, activeBudget?.let{(it.id to selectedBudgetMonth) in closedKeys}?:false, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, accountTx, accounts, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, {addMovement(activeBudget?.id)}, {pendingDelete=it}, {editMovement(it)}, {budget,monthStart,amount->pendingBudgetLimit=BudgetLimitTarget(budget.id,monthStart,amount);dialog="budget-limit"}, {budget->pendingBudgetEdit=budget;dialog="editar-orçamento"}, {budget->archiveFromMonth=selectedBudgetMonth;pendingBudgetArchive=budget}, {budget->model.unarchiveBudget(budget.id)}, budgetKeywords.filter{it.budgetId==activeBudget?.id}, {text->activeBudget?.let{model.addBudgetKeyword(it.id,text)}}, {keyword->model.removeBudgetKeyword(keyword.id)})
@@ -992,8 +1023,10 @@ class MainActivity : ComponentActivity() {
     requestDeleteSelected:(List<FinanceTransaction>)->Unit,assignBudget:(FinanceTransaction)->Unit,
     requestEdit:(FinanceTransaction)->Unit,addMovement:()->Unit,importCsv:()->Unit,importClassificationResponse:()->Unit,
     requestClassification:(List<FinanceTransaction>)->Unit,
-    requestSettlement:(FinanceTransaction)->Unit,viewSettlement:(FinanceTransaction)->Unit
+    requestSettlement:(FinanceTransaction)->Unit,viewSettlement:(FinanceTransaction)->Unit,
+    accountName:String?=null
 ){
+    val context=LocalContext.current
     var kindFilter by remember{mutableStateOf("Todos")}
     var budgetFilter by remember{mutableStateOf("Todos")}
     var originFilter by remember{mutableStateOf("Todas")}
@@ -1068,6 +1101,22 @@ class MainActivity : ComponentActivity() {
             }
         } else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Text("${filtered.size} movimentos",Modifier.weight(1f),color=Muted,style=MaterialTheme.typography.labelSmall)
+            TextButton(onClick={
+                val summary=listOfNotNull(
+                    if(pendingView)"Por classificar" else null,
+                    dateFilterLabel,
+                    if(kindFilter!="Todos")kindFilter else null,
+                    if(budgetFilter!="Todos")budgetFilter else null,
+                    if(originFilter!="Todas")"Origem: $originFilter" else null,
+                    if(showInactive)"Inclui inativos" else null
+                )
+                val rows=filtered.map{t->ShareMovement(t.date,t.title,t.kind,t.amount,t.budgetId?.let{id->budgets.firstOrNull{it.id==id}?.name},t.active)}
+                shareTextToWhatsApp(context,buildMovementsShareText(accountName,summary,sort,rows,sort=="Mais recentes"||sort=="Mais antigos"))
+            },enabled=filtered.isNotEmpty(),contentPadding=PaddingValues(horizontal=6.dp,vertical=0.dp),modifier=Modifier.height(32.dp)){
+                Icon(Icons.Default.Share,null,tint=if(filtered.isNotEmpty())Green else Muted,modifier=Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("WhatsApp",color=if(filtered.isNotEmpty())Green else Muted,style=MaterialTheme.typography.labelMedium)
+            }
         }
         fun togglePending(){
             if(pendingView){
@@ -1338,19 +1387,7 @@ class MainActivity : ComponentActivity() {
     setClosed:(Budget,Boolean)->Unit
 ){
     val allVisible=budgets.filter{budgetVisibleInMonth(it,selectedMonth)}
-    val archivedInMonth=budgets.filter{!budgetVisibleInMonth(it,selectedMonth)}
-    val visible=(if(showClosed)allVisible else allVisible.filter{(it.id to selectedMonth) !in closedKeys})+
-        (if(showArchived)archivedInMonth else emptyList())
-    val sorted=when(sort){
-        "Nome A–Z"->visible.sortedBy{it.name.lowercase(Locale("pt","PT"))}
-        "Nome Z–A"->visible.sortedByDescending{it.name.lowercase(Locale("pt","PT"))}
-        "Menor gasto"->visible.sortedBy{budgetSpent(it,tx,selectedMonth)}
-        "Maior limite"->visible.sortedByDescending{budgetLimitFor(it,budgetPeriods,selectedMonth)}
-        "Menor limite"->visible.sortedBy{budgetLimitFor(it,budgetPeriods,selectedMonth)}
-        "Maior percentagem"->visible.sortedByDescending{budgetSpent(it,tx,selectedMonth)/budgetLimitFor(it,budgetPeriods,selectedMonth).coerceAtLeast(.01)}
-        "Menor percentagem"->visible.sortedBy{budgetSpent(it,tx,selectedMonth)/budgetLimitFor(it,budgetPeriods,selectedMonth).coerceAtLeast(.01)}
-        else->visible.sortedByDescending{budgetSpent(it,tx,selectedMonth)}
-    }
+    val sorted=visibleSortedBudgets(budgets,closedKeys,tx,budgetPeriods,selectedMonth,sort,showClosed,showArchived)
     val totalLimit=moneySum(allVisible.map{budgetLimitFor(it,budgetPeriods,selectedMonth)})
     val totalSpent=moneySum(allVisible.map{budgetSpent(it,tx,selectedMonth)})
     val totalRemaining=moneySum(listOf(totalLimit,-totalSpent))
@@ -1494,6 +1531,26 @@ private fun settlementIncomeCanBeRequested(income:FinanceTransaction,transaction
     val previous=transactions.filter{it.settlementRevenueId==income.id}
     return if(previous.isEmpty())income.active else !income.active&&previous.all{
         it.kind=="Despesa"&&it.budgetId==null&&it.settlementRevenueId==income.id&&!it.active
+    }
+}
+
+private fun visibleSortedBudgets(
+    budgets:List<Budget>,closedKeys:Set<Pair<Long,Long>>,tx:List<FinanceTransaction>,budgetPeriods:List<BudgetPeriod>,
+    selectedMonth:Long,sort:String,showClosed:Boolean,showArchived:Boolean
+):List<Budget>{
+    val allVisible=budgets.filter{budgetVisibleInMonth(it,selectedMonth)}
+    val archivedInMonth=budgets.filter{!budgetVisibleInMonth(it,selectedMonth)}
+    val visible=(if(showClosed)allVisible else allVisible.filter{(it.id to selectedMonth) !in closedKeys})+
+        (if(showArchived)archivedInMonth else emptyList())
+    return when(sort){
+        "Nome A–Z"->visible.sortedBy{it.name.lowercase(Locale("pt","PT"))}
+        "Nome Z–A"->visible.sortedByDescending{it.name.lowercase(Locale("pt","PT"))}
+        "Menor gasto"->visible.sortedBy{budgetSpent(it,tx,selectedMonth)}
+        "Maior limite"->visible.sortedByDescending{budgetLimitFor(it,budgetPeriods,selectedMonth)}
+        "Menor limite"->visible.sortedBy{budgetLimitFor(it,budgetPeriods,selectedMonth)}
+        "Maior percentagem"->visible.sortedByDescending{budgetSpent(it,tx,selectedMonth)/budgetLimitFor(it,budgetPeriods,selectedMonth).coerceAtLeast(.01)}
+        "Menor percentagem"->visible.sortedBy{budgetSpent(it,tx,selectedMonth)/budgetLimitFor(it,budgetPeriods,selectedMonth).coerceAtLeast(.01)}
+        else->visible.sortedByDescending{budgetSpent(it,tx,selectedMonth)}
     }
 }
 
