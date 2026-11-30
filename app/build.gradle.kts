@@ -15,8 +15,8 @@ android {
         applicationId = "pt.jokasman.carteira"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.9.0"
+        versionCode = 33
+        versionName = "1.10.0"
     }
     buildFeatures { compose = true }
     lint {
