@@ -47,6 +47,16 @@ jobs:
       - name: Build release APK
         run: gradle --no-daemon assembleRelease
 
+      - name: Verify APK
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          ls -l "$APK"
+          sha256sum "$APK"
+          unzip -tq "$APK"
+          "$BT/aapt2" dump badging "$APK" | head -5
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -vi "warning"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         if: env.CARTEIRA_SKIP_APK_UPLOAD != 'true'
