@@ -56,7 +56,7 @@ Abra esta pasta no Android Studio, aguarde a sincronização do Gradle e execute
 
 O `applicationId` atual é `pt.jokasman.carteira`. Mantém este identificador para que o Android reconheça novas versões como atualizações da mesma app. A instalação antiga com `pt.carteira.app` continua separada e os dados locais não migram automaticamente.
 
-O workflow **Build Android APK** compila quando um push para `main` altera a app ou a configuração Gradle, assina com a chave guardada em GitHub Secrets e publica o artefacto `Carteira-APK` quando o build tem sucesso. Se os secrets não estiverem disponíveis, o workflow não publica o APK. Nunca guardar a chave ou a palavra-passe no repositório. Os APKs não devem ser adicionados ao Git.
+O workflow **Build Android APK** compila quando um push para `main` altera a app ou a configuração Gradle, assina com a chave guardada em GitHub Secrets e publica o artefacto `Carteira-APK` quando o build tem sucesso. Se os secrets não estiverem disponíveis, o workflow não publica o APK. Cada build também publica o APK numa release do GitHub com ligação direta ao ficheiro `.apk`: no `main`, a release `vX.Y.Z` (a mais recente está sempre em https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk); noutros branches, a pré-release `teste` (https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk). O repositório é público, por isso estes APKs ficam públicos. Nunca guardar a chave ou a palavra-passe no repositório. Os APKs não devem ser adicionados ao Git.
 
 ## Estado e decisões
 

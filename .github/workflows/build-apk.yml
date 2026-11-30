@@ -10,10 +10,13 @@ on:
       - 'gradle.properties'
       - 'gradle/**'
       - 'settings.gradle.kts'
+      - '.github/workflows/build-apk.yml'
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -64,3 +67,25 @@ jobs:
           name: Carteira-APK
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      # Ligação direta ao .apk: no main, release vX.Y.Z (a mais recente fica em releases/latest/download/Carteira.apk);
+      # noutros branches, pré-release "teste" substituída a cada build.
+      - name: Publish APK (direct download link)
+        if: env.CARTEIRA_SKIP_APK_UPLOAD != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release.apk Carteira.apk
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            TAG="v$VERSION"
+            gh release delete "$TAG" --yes --cleanup-tag || true
+            gh release create "$TAG" Carteira.apk --target "$GITHUB_SHA" --latest \
+              --title "Carteira $VERSION" --notes "APK da versão $VERSION (commit ${GITHUB_SHA::7})."
+          else
+            TAG="teste"
+            gh release delete "$TAG" --yes --cleanup-tag || true
+            gh release create "$TAG" Carteira.apk --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Versão de teste $VERSION ($GITHUB_REF_NAME)" --notes "APK de teste do branch $GITHUB_REF_NAME (commit ${GITHUB_SHA::7})."
+          fi
+          echo "APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Carteira.apk" >> "$GITHUB_STEP_SUMMARY"

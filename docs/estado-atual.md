@@ -36,6 +36,8 @@ Atualizado em 8 de novembro de 2026.
 - O certificado SHA-256 da assinatura (`43af88f1f82380dbc2d22205dbe44a8e8013dec2f2750ac1bfb995422708f83e`) coincide com o APK anterior; `applicationId` e assinatura estável foram mantidos.
 - SHA-256 do APK: `B66D8F413CA1B7DF7E62F0FA39E69E06F66C780B78778F49B5E2A42E85293138`. Guardado em **Ambiente de Trabalho/Carteira APKs**. Regra do utilizador: guardar aí todos os próximos APKs.
 - O build Android terminou com sucesso no run `42505469468`; o GitHub Pages foi publicado no run `42505469619` e serve a classificação em `https://jokasman.github.io/carteira/classificacao/`.
+- Ligação direta ao APK (sem zip): https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk (última versão do `main`); builds de outros branches em https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk. Enviar sempre esta ligação ao utilizador.
+- Versão 1.10.0 (versionCode 33) junta os Fundos com o relatório PDF e a partilha por WhatsApp (antes só no branch `claude/intelligent-gates-0tv4f0`, versão 1.9.2).
 - Para futuros APKs: fazer push autorizado para `main`, esperar pelo workflow **Build Android APK**, descarregar o artefacto `Carteira-APK`, confirmar package/signature e copiar o `.apk` para **Carteira APKs** no Ambiente de Trabalho. Não adicionar APKs ao Git.
 
 ## Fundos (1.9.0)
