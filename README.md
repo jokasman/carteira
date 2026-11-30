@@ -13,6 +13,24 @@ Aplicação nativa Android de finanças pessoais, construída com Kotlin, Jetpac
 - Importação de extratos CSV, deteção de duplicados e regras para associar orçamentos.
 - Envio de movimentos selecionados para classificação e liquidação por outra pessoa.
 - Interface em português e valores em euros.
+- Fundos: dinheiro posto de parte para um fim (ex.: manutenção do carro), com saldo próprio, separado dos movimentos do banco.
+
+## Fundos
+
+No separador **Fundos** cada fundo tem um **saldo real** (o dinheiro que lá está) e um **saldo líquido** (real + a receber − a pagar). As operações são registadas à mão:
+
+- **Entrada**: dinheiro que entra no fundo.
+- **Saída**: dinheiro gasto a partir do fundo.
+- **Empréstimo**: passa dinheiro de um fundo para outro; o fundo que recebe fica a dever ao que emprestou.
+- **Liquidação**: o fundo devedor devolve dinheiro ao credor, total ou parcialmente.
+
+O saldo real de um fundo nunca pode ficar negativo (verificado no fim de cada dia, incluindo operações com data passada) e uma liquidação não pode exceder o que está em dívida. Se dois fundos se devem mutuamente, a lista mostra apenas a diferença. Um fundo só pode ser arquivado com saldo 0,00 € e sem dívidas, e só pode ser eliminado se não tiver operações.
+
+Os fundos e as operações usam identificadores UUID, data de alteração e marcação de eliminado, para mais tarde poderem ser espelhados no DebtMate.
+
+### Importar do DebtMate
+
+No DebtMate, abre o grupo, menu ⋮ → **Exportar para a Carteira** e guarda o ficheiro JSON. Na Carteira, em **Fundos → DebtMate**, escolhe esse ficheiro. Cada entidade passa a ser um fundo, cada dívida um empréstimo e cada pagamento uma liquidação. Estes registos importados contam só para as dívidas e não mexem nos saldos; durante a importação indica o saldo real atual de cada fundo novo. Importar novamente o mesmo ficheiro não duplica registos.
 
 ## Classificar movimentos com outra pessoa
 

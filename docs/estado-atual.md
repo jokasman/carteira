@@ -38,6 +38,13 @@ Atualizado em 8 de novembro de 2026.
 - O build Android terminou com sucesso no run `42505469468`; o GitHub Pages foi publicado no run `42505469619` e serve a classificação em `https://jokasman.github.io/carteira/classificacao/`.
 - Para futuros APKs: fazer push autorizado para `main`, esperar pelo workflow **Build Android APK**, descarregar o artefacto `Carteira-APK`, confirmar package/signature e copiar o `.apk` para **Carteira APKs** no Ambiente de Trabalho. Não adicionar APKs ao Git.
 
+## Fundos (1.9.0)
+
+- Novo separador **Fundos** (tabelas Room `funds` e `fund_operations`, migração 12→13). Operações: entrada, saída, empréstimo entre fundos (cria dívida) e liquidação. Valores em cêntimos.
+- Regras: saldo real nunca negativo no fim de cada dia; liquidação limitada ao valor em dívida; dívidas compensadas por par de fundos. Lógica em `Funds.kt`, ecrãs em `FundsUi.kt`, importação em `FundsImport.kt`.
+- Importação única do grupo "Gestão Appartes" do DebtMate a partir do ficheiro "Exportar para a Carteira" (menu do grupo no DebtMate). Os registos importados têm `movesMoney = false` e `sourceRef` para não duplicar.
+- Próximo passo combinado: espelhar os fundos no DebtMate para outras pessoas consultarem (Carteira é a fonte; edição por terceiros ainda por decidir).
+
 ## Decisões e verificação
 
 - A importação bancária continua a usar CSV. O utilizador cancelou Enable Banking/Firebase e pediu para reverter essa integração; não retomar backend local nem cloud sem um pedido explícito.
