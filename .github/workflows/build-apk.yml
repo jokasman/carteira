@@ -14,8 +14,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout repository
@@ -56,14 +54,3 @@ jobs:
           name: Carteira-APK
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-
-      - name: Publish test APK (direct download link)
-        if: github.event_name == 'workflow_dispatch' && env.CARTEIRA_SKIP_APK_UPLOAD != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/release/app-release.apk Carteira.apk
-          gh release delete teste --yes --cleanup-tag || true
-          gh release create teste Carteira.apk --prerelease --target "$GITHUB_SHA" \
-            --title "Versão de teste (${GITHUB_REF_NAME})" \
-            --notes "APK de teste gerado a partir do branch ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7})."
