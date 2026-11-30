@@ -154,11 +154,12 @@ private fun budgetStatus(row: BudgetReportRow): String = when {
     row.closed -> "Fechado"
     row.limit > 0 && row.spent / row.limit >= 0.8 -> "Atenção"
     else -> "No limite"
-}
 
+}
 /**
- * Gera um PDF A4 com o estado atual dos orçamentos indicados (já filtrados e ordenados).
- * Corre fora da thread principal.
+ * Gera um PDF com o estado atual dos orçamentos indicados (já filtrados e ordenados).
+ * As páginas têm proporção de ecrã de telemóvel (360×640 pt) e cada orçamento é um cartão
+ * com letra grande, para ler sem zoom no WhatsApp. Corre fora da thread principal.
  */
 internal fun buildBudgetsReportPdf(
     context: Context,
@@ -168,20 +169,24 @@ internal fun buildBudgetsReportPdf(
     sortLabel: String,
     rows: List<BudgetReportRow>,
 ): File {
-    val pageW = 595
-    val pageH = 842
-    val margin = 40f
+    val pageW = 360
+    val pageH = 640
+    val margin = 18f
     val right = pageW - margin
-    val rowH = 36f
-    val footerY = pageH - 28f
-    val bottomLimit = footerY - 18f
+    val contentW = right - margin
+    val cardH = 84f
+    val cardGap = 8f
+    val footerY = pageH - 14f
+    val bottomLimit = pageH - 30f
 
     val ink = Color.rgb(0x18, 0x35, 0x2D)
     val green = Color.rgb(0x3D, 0x8A, 0x68)
     val mint = Color.rgb(0xE9, 0xF3, 0xEC)
+    val paper = Color.rgb(0xF7, 0xF8, 0xF5)
     val muted = Color.rgb(0x78, 0x82, 0x7D)
     val coral = Color.rgb(0xC4, 0x5E, 0x50)
     val amber = Color.rgb(0xC9, 0x8A, 0x1E)
+    val dimCard = Color.rgb(0xEE, 0xF0, 0xED)
 
     fun paint(size: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = size
@@ -198,23 +203,15 @@ internal fun buildBudgetsReportPdf(
         return text.substring(0, end).trimEnd() + "…"
     }
 
-    // Colunas
-    val colName = margin
-    val colNameEnd = 205f
-    val colLimit = 280f
-    val colSpent = 350f
-    val colRemaining = 425f
-    val colPct = 462f
-    val colStatus = 474f
-
     val totalLimit = rows.filter { !it.archived }.sumOf { it.limit }
     val totalSpent = rows.filter { !it.archived }.sumOf { it.spent }
     val totalRemaining = totalLimit - totalSpent
 
-    val firstTableTop = 268f
-    val otherTableTop = margin + 46f
-    val firstCapacity = ((bottomLimit - (firstTableTop + 24f)) / rowH).toInt().coerceAtLeast(1)
-    val otherCapacity = ((bottomLimit - (otherTableTop + 24f)) / rowH).toInt().coerceAtLeast(1)
+    val firstListTop = 300f
+    val otherListTop = margin + 34f
+    fun capacity(top: Float) = (((bottomLimit - top) + cardGap) / (cardH + cardGap)).toInt().coerceAtLeast(1)
+    val firstCapacity = capacity(firstListTop)
+    val otherCapacity = capacity(otherListTop)
     val pages = if (rows.size <= firstCapacity) 1 else 1 + (rows.size - firstCapacity + otherCapacity - 1) / otherCapacity
     val generated = SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", PT).format(Date())
 
@@ -224,59 +221,52 @@ internal fun buildBudgetsReportPdf(
         for (pageNumber in 1..pages) {
             val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNumber).create())
             val c = page.canvas
+            fill.color = paper
+            c.drawRect(0f, 0f, pageW.toFloat(), pageH.toFloat(), fill)
             var y: Float
             if (pageNumber == 1) {
-                c.drawText("CARTEIRA" + (accountName?.let { " · ${it.uppercase(PT)}" } ?: ""), margin, margin + 10f, paint(9f, green, true))
-                c.drawText("Relatório de orçamentos", margin, margin + 36f, paint(22f, ink, true))
-                c.drawText(monthLabel, margin, margin + 56f, paint(12f, muted))
+                c.drawText(ellipsize("CARTEIRA" + (accountName?.let { " · ${it.uppercase(PT)}" } ?: ""), paint(10f, green, true), contentW), margin, margin + 12f, paint(10f, green, true))
+                c.drawText("Orçamentos", margin, margin + 40f, paint(24f, ink, true))
+                c.drawText(ellipsize(monthLabel, paint(13f, muted), contentW), margin, margin + 60f, paint(13f, muted))
 
                 // Cartão de totais
-                val cardTop = margin + 72f
-                val card = RectF(margin, cardTop, right, cardTop + 86f)
+                val cardTop = margin + 74f
                 fill.color = ink
-                c.drawRoundRect(card, 14f, 14f, fill)
-                val third = (right - margin) / 3f
-                listOf(
-                    Triple("TOTAL ORÇAMENTADO", totalLimit, Color.WHITE),
-                    Triple("JÁ GASTO", totalSpent, Color.rgb(0xFF, 0xC9, 0xBE)),
-                    Triple(if (totalRemaining < 0) "ACIMA DO LIMITE" else "AINDA DISPONÍVEL", kotlin.math.abs(totalRemaining), if (totalRemaining < 0) Color.rgb(0xFF, 0xC9, 0xBE) else Color.rgb(0xB5, 0xE7, 0xC7)),
-                ).forEachIndexed { i, (label, value, color) ->
-                    val x = margin + 18f + i * third
-                    c.drawText(label, x, cardTop + 30f, paint(8.5f, Color.argb(190, 255, 255, 255), true))
-                    c.drawText(shareMoney(value), x, cardTop + 56f, paint(16f, color, true))
-                }
-                val pct = if (totalLimit > 0) (totalSpent / totalLimit * 100).toInt() else 0
-                c.drawText("$pct% do total utilizado", margin + 18f, cardTop + 75f, paint(8.5f, Color.argb(190, 255, 255, 255)))
+                c.drawRoundRect(RectF(margin, cardTop, right, cardTop + 150f), 16f, 16f, fill)
+                val label = paint(10f, Color.argb(190, 255, 255, 255), true)
+                val inner = margin + 16f
+                c.drawText("TOTAL ORÇAMENTADO", inner, cardTop + 24f, label)
+                c.drawText(shareMoney(totalLimit), inner, cardTop + 52f, paint(24f, Color.WHITE, true))
+                val half = margin + contentW / 2f + 4f
+                c.drawText("JÁ GASTO", inner, cardTop + 80f, label)
+                c.drawText(shareMoney(totalSpent), inner, cardTop + 102f, paint(17f, Color.rgb(0xFF, 0xC9, 0xBE), true))
+                c.drawText(if (totalRemaining < 0) "ACIMA DO LIMITE" else "DISPONÍVEL", half, cardTop + 80f, label)
+                c.drawText(shareMoney(kotlin.math.abs(totalRemaining)), half, cardTop + 102f, paint(17f, if (totalRemaining < 0) Color.rgb(0xFF, 0xC9, 0xBE) else Color.rgb(0xB5, 0xE7, 0xC7), true))
+                val ratio = if (totalLimit > 0) (totalSpent / totalLimit).toFloat() else 0f
+                val barL = inner
+                val barR = right - 16f
+                fill.color = Color.argb(40, 255, 255, 255)
+                c.drawRoundRect(RectF(barL, cardTop + 116f, barR, cardTop + 123f), 4f, 4f, fill)
+                fill.color = if (ratio > 1f) Color.rgb(0xFF, 0xC9, 0xBE) else Color.rgb(0xB5, 0xE7, 0xC7)
+                if (ratio > 0f) c.drawRoundRect(RectF(barL, cardTop + 116f, barL + (barR - barL) * ratio.coerceIn(0f, 1f), cardTop + 123f), 4f, 4f, fill)
+                c.drawText("${(ratio * 100).toInt()}% do total utilizado", inner, cardTop + 140f, paint(10f, Color.argb(190, 255, 255, 255)))
 
-                val infoY = cardTop + 108f
-                c.drawText(ellipsize("Filtros: $filterSummary · Ordenação: $sortLabel", paint(9f, muted), right - margin), margin, infoY, paint(9f, muted))
-                c.drawText("${rows.size} ${if (rows.size == 1) "orçamento" else "orçamentos"} · totais excluem arquivados", margin, infoY + 14f, paint(9f, muted))
-                y = firstTableTop
+                val info = paint(10.5f, muted)
+                c.drawText(ellipsize("${rows.size} ${if (rows.size == 1) "orçamento" else "orçamentos"} · ordenação: $sortLabel", info, contentW), margin, cardTop + 172f, info)
+                c.drawText(ellipsize("Filtros: $filterSummary", info, contentW), margin, cardTop + 188f, info)
+                y = firstListTop
             } else {
-                c.drawText("Relatório de orçamentos · $monthLabel (continuação)", margin, margin + 20f, paint(11f, ink, true))
-                y = otherTableTop
+                c.drawText(ellipsize("Orçamentos · $monthLabel", paint(12f, ink, true), contentW), margin, margin + 14f, paint(12f, ink, true))
+                y = otherListTop
             }
-
-            // Cabeçalho da tabela
-            fill.color = mint
-            c.drawRoundRect(RectF(margin, y, right, y + 22f), 6f, 6f, fill)
-            val head = paint(8.5f, green, true)
-            val headR = paint(8.5f, green, true, Paint.Align.RIGHT)
-            c.drawText("ORÇAMENTO", colName + 6f, y + 14.5f, head)
-            c.drawText("LIMITE", colLimit, y + 14.5f, headR)
-            c.drawText("GASTO", colSpent, y + 14.5f, headR)
-            c.drawText("RESTANTE", colRemaining, y + 14.5f, headR)
-            c.drawText("%", colPct, y + 14.5f, headR)
-            c.drawText("ESTADO", colStatus, y + 14.5f, head)
-            y += 24f
 
             if (rows.isEmpty() && pageNumber == 1) {
-                c.drawText("Não há orçamentos com os filtros atuais.", margin + 6f, y + 22f, paint(10f, muted))
+                c.drawText("Não há orçamentos com os filtros atuais.", margin, y + 20f, paint(13f, muted))
             }
 
-            val capacity = if (pageNumber == 1) firstCapacity else otherCapacity
+            val cap = if (pageNumber == 1) firstCapacity else otherCapacity
             var drawn = 0
-            while (index < rows.size && drawn < capacity) {
+            while (index < rows.size && drawn < cap) {
                 val r = rows[index]
                 val dim = r.closed || r.archived
                 val ratio = if (r.limit > 0) r.spent / r.limit else if (r.spent > 0) Double.POSITIVE_INFINITY else 0.0
@@ -289,36 +279,53 @@ internal fun buildBudgetsReportPdf(
                     else -> muted
                 }
                 val textColor = if (dim) muted else ink
-                val base = y + 15f
-                val nameP = paint(10f, textColor, true)
-                c.drawText(ellipsize(r.name, nameP, colNameEnd - colName - 6f), colName + 6f, base, nameP)
-                val numP = paint(9.5f, textColor, false, Paint.Align.RIGHT)
-                c.drawText(shareMoney(r.limit), colLimit, base, numP)
-                c.drawText(shareMoney(r.spent), colSpent, base, paint(9.5f, if (over && !dim) coral else textColor, false, Paint.Align.RIGHT))
-                c.drawText(shareMoney(r.limit - r.spent), colRemaining, base, paint(9.5f, if (over && !dim) coral else textColor, true, Paint.Align.RIGHT))
-                c.drawText(if (ratio.isInfinite()) "—" else "${(ratio * 100).toInt()}%", colPct, base, paint(9.5f, textColor, false, Paint.Align.RIGHT))
-                c.drawText(status, colStatus, base, paint(9f, statusColor, true))
+                val pad = 14f
+                val l = margin + pad
+                val rr = right - pad
 
-                // Barra de progresso
-                val barTop = y + 22f
-                val barRect = RectF(colName + 6f, barTop, colPct, barTop + 4f)
+                fill.color = if (dim) dimCard else Color.WHITE
+                c.drawRoundRect(RectF(margin, y, right, y + cardH), 14f, 14f, fill)
+                if (over && !dim) {
+                    fill.color = coral
+                    c.drawRoundRect(RectF(margin, y, margin + 4f, y + cardH), 2f, 2f, fill)
+                }
+
+                // Linha 1: nome + estado
+                val chipP = paint(10f, statusColor, true)
+                val chipW = chipP.measureText(status) + 14f
+                val chip = RectF(rr - chipW, y + 9f, rr, y + 27f)
+                fill.color = Color.argb(30, Color.red(statusColor), Color.green(statusColor), Color.blue(statusColor))
+                c.drawRoundRect(chip, 9f, 9f, fill)
+                c.drawText(status, chip.left + 7f, y + 22f, chipP)
+                val nameP = paint(15f, textColor, true)
+                c.drawText(ellipsize(r.name, nameP, chip.left - l - 8f), l, y + 23f, nameP)
+
+                // Linha 2: gasto de limite + percentagem
+                val pctText = if (ratio.isInfinite()) "—" else "${(ratio * 100).toInt()}%"
+                c.drawText("${shareMoney(r.spent)} de ${shareMoney(r.limit)}", l, y + 46f, paint(13f, if (over && !dim) coral else textColor))
+                c.drawText(pctText, rr, y + 46f, paint(15f, if (over && !dim) coral else textColor, true, Paint.Align.RIGHT))
+
+                // Barra
+                val barTop = y + 54f
                 fill.color = mint
-                c.drawRoundRect(barRect, 2f, 2f, fill)
+                c.drawRoundRect(RectF(l, barTop, rr, barTop + 7f), 4f, 4f, fill)
                 val progress = if (ratio.isInfinite()) 1f else ratio.toFloat().coerceIn(0f, 1f)
                 if (progress > 0f) {
                     fill.color = if (dim) muted else if (over) coral else if (status == "Atenção") amber else green
-                    c.drawRoundRect(RectF(barRect.left, barTop, barRect.left + (barRect.width() * progress), barTop + 4f), 2f, 2f, fill)
+                    c.drawRoundRect(RectF(l, barTop, l + (rr - l) * progress, barTop + 7f), 4f, 4f, fill)
                 }
-                // Separador
-                fill.color = Color.rgb(0xEC, 0xEE, 0xEB)
-                c.drawRect(margin, y + rowH - 1f, right, y + rowH - 0.5f, fill)
-                y += rowH
+
+                // Linha 3: restante
+                val remainingText = if (over) "Ultrapassado em ${shareMoney(r.spent - r.limit)}" else "Restam ${shareMoney(r.limit - r.spent)}"
+                c.drawText(remainingText, l, y + 76f, paint(12f, if (over && !dim) coral else if (dim) muted else green, true))
+
+                y += cardH + cardGap
                 index++
                 drawn++
             }
 
-            c.drawText("Gerado pela Carteira em $generated", margin, footerY, paint(8f, muted))
-            c.drawText("Página $pageNumber de $pages", right, footerY, paint(8f, muted, false, Paint.Align.RIGHT))
+            c.drawText("Carteira · $generated", margin, footerY, paint(9f, muted))
+            c.drawText("$pageNumber/$pages", right, footerY, paint(9f, muted, false, Paint.Align.RIGHT))
             doc.finishPage(page)
         }
 
