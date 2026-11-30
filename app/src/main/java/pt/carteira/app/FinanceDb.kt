@@ -151,9 +151,23 @@ data class BudgetKeyword(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
     }
     @Delete suspend fun deleteBudget(value: Budget)
     @Query("SELECT COUNT(*) FROM accounts") suspend fun accountCount(): Int
+
+    // Fundos (registos eliminados ficam marcados como deleted para poderem ser espelhados).
+    @Query("SELECT * FROM funds WHERE deleted = 0 ORDER BY name COLLATE NOCASE") fun funds(): Flow<List<Fund>>
+    @Query("SELECT * FROM fund_operations WHERE deleted = 0 ORDER BY date DESC, createdAt DESC") fun fundOperations(): Flow<List<FundOperation>>
+    @Query("SELECT * FROM funds") suspend fun allFunds(): List<Fund>
+    @Query("SELECT * FROM fund_operations") suspend fun allFundOperations(): List<FundOperation>
+    @Query("SELECT * FROM funds WHERE id = :id LIMIT 1") suspend fun fundById(id: String): Fund?
+    @Query("SELECT * FROM fund_operations WHERE id = :id LIMIT 1") suspend fun fundOperationById(id: String): FundOperation?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveFund(value: Fund)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveFundOperation(value: FundOperation)
+    @Transaction suspend fun saveFundsAndOperations(funds: List<Fund>, operations: List<FundOperation>) {
+        funds.forEach { saveFund(it) }
+        operations.forEach { saveFundOperation(it) }
+    }
 }
 
-@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class], version = 12, exportSchema = false)
+@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class], version = 13, exportSchema = false)
 abstract class FinanceDb : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
@@ -248,9 +262,18 @@ abstract class FinanceDb : RoomDatabase() {
                 db.execSQL("CREATE INDEX index_budget_keywords_budgetId ON budget_keywords(budgetId)")
             }
         }
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE funds (id TEXT NOT NULL, name TEXT NOT NULL, note TEXT NOT NULL, archived INTEGER NOT NULL, sourceRef TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("CREATE TABLE fund_operations (id TEXT NOT NULL, kind TEXT NOT NULL, fromFundId TEXT, toFundId TEXT, amountCents INTEGER NOT NULL, date INTEGER NOT NULL, note TEXT NOT NULL, movesMoney INTEGER NOT NULL, sourceRef TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("CREATE INDEX index_fund_operations_fromFundId ON fund_operations(fromFundId)")
+                db.execSQL("CREATE INDEX index_fund_operations_toFundId ON fund_operations(toFundId)")
+                db.execSQL("CREATE UNIQUE INDEX index_fund_operations_sourceRef ON fund_operations(sourceRef)")
+            }
+        }
         fun get(context: Context): FinanceDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, FinanceDb::class.java, "carteira.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .build().also { instance = it }
         }
     }

@@ -47,12 +47,12 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
 
-private val Ink = Color(0xFF18352D)
-private val Green = Color(0xFF3D8A68)
-private val Mint = Color(0xFFE9F3EC)
-private val Paper = Color(0xFFF7F8F5)
-private val Muted = Color(0xFF78827D)
-private val Coral = Color(0xFFC45E50)
+internal val Ink = Color(0xFF18352D)
+internal val Green = Color(0xFF3D8A68)
+internal val Mint = Color(0xFFE9F3EC)
+internal val Paper = Color(0xFFF7F8F5)
+internal val Muted = Color(0xFF78827D)
+internal val Coral = Color(0xFFC45E50)
 
 class FinanceModel(private val dao: FinanceDao) : ViewModel() {
     private val accountMutex = Mutex()
@@ -640,12 +640,15 @@ class MainActivity : ComponentActivity() {
             val model: FinanceModel = viewModel(factory=object: ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(c:Class<T>):T = FinanceModel(dao) as T
             })
-            CarteiraApp(model)
+            val fundsModel: FundsModel = viewModel(factory=object: ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(c:Class<T>):T = FundsModel(dao) as T
+            })
+            CarteiraApp(model, fundsModel)
         } }
     }
 }
 
-@Composable private fun CarteiraApp(model: FinanceModel) {
+@Composable private fun CarteiraApp(model: FinanceModel, fundsModel: FundsModel) {
     val accounts by model.accounts.collectAsState(); val transactions by model.transactions.collectAsState(); val budgets by model.budgets.collectAsState(); val budgetPeriods by model.budgetPeriods.collectAsState()
     val budgetRules by model.budgetRules.collectAsState()
     val budgetClosures by model.budgetClosures.collectAsState()
@@ -694,6 +697,51 @@ class MainActivity : ComponentActivity() {
     var pendingClassificationImport by remember { mutableStateOf<ClassificationImportPreview?>(null) }
     var classificationImporting by remember { mutableStateOf(false) }
     var classificationImportedMessage by remember { mutableStateOf<String?>(null) }
+    val funds by fundsModel.funds.collectAsState(); val fundOperations by fundsModel.operations.collectAsState()
+    val fundLedger=remember(funds,fundOperations){computeFundLedger(funds,fundOperations)}
+    var activeFundId by remember { mutableStateOf<String?>(null) }
+    var fundDraft by remember { mutableStateOf<FundOperationDraft?>(null) }
+    var fundDialog by remember { mutableStateOf<Fund?>(null) }
+    var showFundDialog by remember { mutableStateOf(false) }
+    var showArchivedFunds by remember { mutableStateOf(false) }
+    var pendingFundDelete by remember { mutableStateOf<Fund?>(null) }
+    var pendingDebtMateImport by remember { mutableStateOf<DebtMateExport?>(null) }
+    var fundNotice by remember { mutableStateOf<String?>(null) }
+    val activeFund=funds.firstOrNull{it.id==activeFundId}
+    val debtMatePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null) coroutineScope.launch {
+            try {
+                val raw=withContext(Dispatchers.IO){
+                    val bytes=context.contentResolver.openInputStream(uri)?.use{it.readBytes()}?:error("Não foi possível abrir o ficheiro selecionado.")
+                    if(bytes.size>5*1024*1024) error("O ficheiro é demasiado grande (limite: 5 MB).")
+                    bytes.toString(Charsets.UTF_8)
+                }
+                fundsModel.prepareDebtMateImport(raw){data,error-> if(error!=null) fundNotice=error else pendingDebtMateImport=data}
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){fundNotice=error.message?:"Não foi possível ler o ficheiro do DebtMate."}
+        }
+    }
+    fun openDebtMatePicker(){fundNotice=null;debtMatePicker.launch(arrayOf("application/json","text/json","text/plain","*/*"))}
+    fun newFundOperation(kind:String,fund:Fund?){
+        val usable=funds.filter{!it.archived}
+        if(usable.isEmpty()){fundDialog=null;showFundDialog=true;return}
+        val base=fund?:usable.first()
+        fundDraft=when(kind){
+            FundKind.ENTRADA->FundOperationDraft(null,kind,null,base.id)
+            FundKind.SAIDA->FundOperationDraft(null,kind,base.id,null)
+            FundKind.EMPRESTIMO->FundOperationDraft(null,kind,base.id,null)
+            else->{
+                val owes=fundLedger.debts.firstOrNull{it.debtorId==base.id}
+                val owed=fundLedger.debts.firstOrNull{it.creditorId==base.id}
+                when{
+                    owes!=null->FundOperationDraft(null,kind,owes.debtorId,owes.creditorId,owes.amountCents)
+                    owed!=null->FundOperationDraft(null,kind,owed.debtorId,owed.creditorId,owed.amountCents)
+                    else->FundOperationDraft(null,kind,base.id,null)
+                }
+            }
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled=section=="DetalheFundo"){section="Fundos";activeFundId=null}
     val csvPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null) coroutineScope.launch {
             try {
@@ -792,7 +840,7 @@ class MainActivity : ComponentActivity() {
     fun editMovement(value: FinanceTransaction) { pendingEdit = value; movementBudgetId = null; dialog = "movimento" }
     val activeBudget = budgets.firstOrNull { it.id == activeBudgetId }
     val canAddBudgetMovement = activeBudget != null && selectedBudgetMonth == currentMonthStart() && budgetVisibleInMonth(activeBudget, selectedBudgetMonth) && (activeBudget.id to selectedBudgetMonth) !in closedKeys
-    val pageTitle = if (section == "DetalheOrçamento") activeBudget?.name ?: "Orçamento" else section
+    val pageTitle = when (section) { "DetalheOrçamento" -> activeBudget?.name ?: "Orçamento"; "DetalheFundo" -> activeFund?.name ?: "Fundo"; else -> section }
     Scaffold(containerColor=Paper, topBar={
         Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(horizontal=22.dp, vertical=18.dp), verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(if(section in listOf("Movimentos","Orçamentos","DetalheOrçamento")&&activeAccount!=null)"CARTEIRA · ${activeAccount.name.uppercase()}" else "CARTEIRA", style=MaterialTheme.typography.labelMedium, color=Green, fontWeight=FontWeight.Bold, maxLines=1); Text(pageTitle, style=MaterialTheme.typography.headlineSmall, color=Ink, fontWeight=FontWeight.Bold) }
@@ -814,15 +862,26 @@ class MainActivity : ComponentActivity() {
                     DropdownMenuItem(text={Text("Mostrar fechados")},leadingIcon={Checkbox(showClosedBudgets,null)},onClick={showClosedBudgets=!showClosedBudgets})
                     DropdownMenuItem(text={Text("Mostrar arquivados")},leadingIcon={Checkbox(showArchivedBudgets,null)},onClick={showArchivedBudgets=!showArchivedBudgets})
                 }
-            } else if(section!="DetalheOrçamento") IconButton(onClick={addMovement(if(section=="DetalheOrçamento")activeBudgetId else null)}) { Icon(Icons.Default.Add, "Novo movimento", tint=Green) }
+            } else if(section=="Fundos") TextButton(onClick={fundDialog=null;showFundDialog=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.Add,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("Fundo",color=Green)}
+            else if(section=="DetalheFundo") TextButton(onClick={section="Fundos";activeFundId=null},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.ChevronLeft,null,tint=Green,modifier=Modifier.size(18.dp));Text("Fundos",color=Green)}
+            else if(section!="DetalheOrçamento") IconButton(onClick={addMovement(if(section=="DetalheOrçamento")activeBudgetId else null)}) { Icon(Icons.Default.Add, "Novo movimento", tint=Green) }
         }
     }, bottomBar={ NavigationBar(containerColor=Color.White) {
-        listOf("Movimentos" to Icons.Default.ReceiptLong, "Orçamentos" to Icons.Default.PieChart, "Contas" to Icons.Default.AccountBalanceWallet).forEach { (label, icon) ->
-            NavigationBarItem(selected=section==label || (section=="DetalheOrçamento" && label=="Orçamentos"), onClick={section=label;selectedMovementIds=emptySet()}, icon={Icon(icon,label)}, label={Text(label, style=MaterialTheme.typography.labelSmall.copy(fontSize=9.sp,lineHeight=10.sp),maxLines=1,softWrap=false,textAlign=TextAlign.Center)}, colors=NavigationBarItemDefaults.colors(selectedIconColor=Green,selectedTextColor=Green,indicatorColor=Mint))
+        listOf("Movimentos" to Icons.Default.ReceiptLong, "Orçamentos" to Icons.Default.PieChart, "Fundos" to Icons.Default.Savings, "Contas" to Icons.Default.AccountBalanceWallet).forEach { (label, icon) ->
+            NavigationBarItem(selected=section==label || (section=="DetalheOrçamento" && label=="Orçamentos") || (section=="DetalheFundo" && label=="Fundos"), onClick={section=label;selectedMovementIds=emptySet();activeFundId=null}, icon={Icon(icon,label)}, label={Text(label, style=MaterialTheme.typography.labelSmall.copy(fontSize=9.sp,lineHeight=10.sp),maxLines=1,softWrap=false,textAlign=TextAlign.Center)}, colors=NavigationBarItemDefaults.colors(selectedIconColor=Green,selectedTextColor=Green,indicatorColor=Mint))
         }
-    } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas")||(section=="DetalheOrçamento"&&canAddBudgetMovement)) FloatingActionButton(onClick={when(section){"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
+    } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="DetalheFundo"&&activeFund?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->newFundOperation(FundKind.ENTRADA,null);"DetalheFundo"->newFundOperation(FundKind.ENTRADA,activeFund);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
         when(section) {
             "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"})
+            "Fundos" -> FundsPage(Modifier.padding(pad), funds, fundLedger, showArchivedFunds, {showArchivedFunds=it}, {fund->activeFundId=fund.id;section="DetalheFundo"}, {fundDialog=null;showFundDialog=true}, {debt->fundDraft=FundOperationDraft(null,FundKind.LIQUIDACAO,debt.debtorId,debt.creditorId,debt.amountCents)}, {openDebtMatePicker()})
+            "DetalheFundo" -> FundDetailPage(Modifier.padding(pad), activeFund, funds, fundOperations, fundLedger,
+                {kind->newFundOperation(kind,activeFund)},
+                {op->fundDraft=FundOperationDraft(op,op.kind,op.fromFundId,op.toFundId)},
+                {debt->fundDraft=FundOperationDraft(null,FundKind.LIQUIDACAO,debt.debtorId,debt.creditorId,debt.amountCents)},
+                {fundDialog=activeFund;showFundDialog=true},
+                {archived->activeFund?.let{fund->fundsModel.setFundArchived(fund.id,archived){error->if(error!=null)fundNotice=error}}},
+                {pendingFundDelete=activeFund},
+                {section="Fundos";activeFundId=null})
             "Contas" -> AccountsPage(Modifier.padding(pad), accounts, transactions, activeAccount?.id, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()}, {pendingAccountEdit=null;dialog="conta"}, {pendingAccountEdit=it;dialog="editar-conta"}, {bankDialogAccount=it})
             "Orçamentos" -> BudgetsPage(Modifier.padding(pad), budgets, closedKeys, accountTx, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, budgetSort, showClosedBudgets, showArchivedBudgets, {showClosedBudgets=it}, {pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}, {budget->addMovement(budget.id)}, {budget->activeBudgetId=budget.id;section="DetalheOrçamento"}, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)})
             "DetalheOrçamento" -> BudgetDetailPage(Modifier.padding(pad), activeBudget, activeBudget?.let{(it.id to selectedBudgetMonth) in closedKeys}?:false, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, accountTx, accounts, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, {addMovement(activeBudget?.id)}, {pendingDelete=it}, {editMovement(it)}, {budget,monthStart,amount->pendingBudgetLimit=BudgetLimitTarget(budget.id,monthStart,amount);dialog="budget-limit"}, {budget->pendingBudgetEdit=budget;dialog="editar-orçamento"}, {budget->archiveFromMonth=selectedBudgetMonth;pendingBudgetArchive=budget}, {budget->model.unarchiveBudget(budget.id)}, budgetKeywords.filter{it.budgetId==activeBudget?.id}, {text->activeBudget?.let{model.addBudgetKeyword(it.id,text)}}, {keyword->model.removeBudgetKeyword(keyword.id)})
@@ -882,6 +941,28 @@ class MainActivity : ComponentActivity() {
             }){Text(if(undoing)"A desfazer…" else "Desfazer liquidação",color=Coral,fontWeight=FontWeight.Bold)}},
             dismissButton={TextButton(enabled=!undoing,onClick={pendingUndoSettlement=null;dialog=""}){Text("Cancelar",color=Muted)}}
         )
+    }
+    fundDraft?.let{draft->
+        FundOperationDialog(draft,funds,fundLedger,{op,done->fundsModel.saveOperation(op,done)},{id,done->fundsModel.deleteOperation(id,done)},{fundDraft=null})
+    }
+    if(showFundDialog) FundDialog(fundDialog,{name,note,done->fundsModel.saveFund(fundDialog?.id,name,note,done)},{showFundDialog=false;fundDialog=null})
+    pendingFundDelete?.let{fund->
+        AlertDialog(
+            onDismissRequest={pendingFundDelete=null},
+            title={Text("Eliminar fundo?",color=Ink,fontWeight=FontWeight.Bold)},
+            text={Text("O fundo ‘${fund.name}’ não tem operações e será removido.",color=Muted)},
+            confirmButton={TextButton(onClick={
+                pendingFundDelete=null
+                fundsModel.deleteFund(fund.id){error->if(error!=null)fundNotice=error else {section="Fundos";activeFundId=null}}
+            }){Text("Eliminar",color=Coral)}},
+            dismissButton={TextButton(onClick={pendingFundDelete=null}){Text("Cancelar",color=Green)}}
+        )
+    }
+    pendingDebtMateImport?.let{data->
+        DebtMateImportDialog(data,funds,{balances,done->fundsModel.importDebtMate(data,balances){error->done(error);if(error==null){fundNotice="Importação do grupo ${data.groupName} concluída.";section="Fundos";activeFundId=null}}},{pendingDebtMateImport=null})
+    }
+    fundNotice?.let{message->
+        AlertDialog(onDismissRequest={fundNotice=null},title={Text("Fundos",color=Ink,fontWeight=FontWeight.Bold)},text={Text(message,color=Muted)},confirmButton={TextButton(onClick={fundNotice=null}){Text("OK",color=Green)}})
     }
     bankDialogAccount?.let{account->BankDialog(account,model,budgets,closedKeys){bankDialogAccount=null}}
     pendingBudgetArchive?.let { budget ->
@@ -1696,7 +1777,7 @@ private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:L
     )
 }
 
-@Composable private fun EmptyCard(title:String,body:String,action:String,onClick:()->Unit){Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(20.dp)).padding(20.dp)){Text(title,color=Ink,fontWeight=FontWeight.Bold);Text(body,color=Muted,modifier=Modifier.padding(top=5.dp,bottom=12.dp));OutlinedButton(onClick=onClick){Text(action,color=Green)}}}
+@Composable internal fun EmptyCard(title:String,body:String,action:String,onClick:()->Unit){Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(20.dp)).padding(20.dp)){Text(title,color=Ink,fontWeight=FontWeight.Bold);Text(body,color=Muted,modifier=Modifier.padding(top=5.dp,bottom=12.dp));OutlinedButton(onClick=onClick){Text(action,color=Green)}}}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun TransactionDialog(
@@ -1835,7 +1916,7 @@ private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:L
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun MovementDatePickerDialog(initialDate:Long,select:(Long)->Unit,close:()->Unit){
+@Composable internal fun MovementDatePickerDialog(initialDate:Long,select:(Long)->Unit,close:()->Unit){
     val state=rememberDatePickerState(initialSelectedDateMillis=localDateToPickerMillis(initialDate))
     DatePickerDialog(
         onDismissRequest=close,
