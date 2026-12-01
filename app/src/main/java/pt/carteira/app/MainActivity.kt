@@ -735,26 +735,13 @@ class MainActivity : ComponentActivity() {
     }
     fun openDebtMatePicker(){fundNotice=null;debtMatePicker.launch(arrayOf("application/json","text/json","text/plain","*/*"))}
     fun openFundGroup(group:FundGroup){activeGroupId=group.id;activeFundId=null;section="GrupoFundos"}
-    fun newFundOperation(kind:String,fund:Fund?){
-        val usable=groupFunds.filter{!it.archived}
-        if(usable.isEmpty()){fundDialog=null;showFundDialog=true;return}
-        fundDraft=when(kind){
-            FundKind.ENTRADA->FundOperationDraft(null,kind,null,(fund?:usable.first()).id,groupId=activeGroupId)
-            FundKind.SAIDA->FundOperationDraft(null,kind,(fund?:usable.first()).id,null,groupId=activeGroupId)
-            FundKind.EMPRESTIMO->FundOperationDraft(null,kind,null,fund?.id,groupId=activeGroupId)
-            else->{
-                val owes=fund?.let{f->fundLedger.debts.firstOrNull{it.debtorId==f.id}}
-                val owed=fund?.let{f->fundLedger.debts.firstOrNull{it.creditorId==f.id}}
-                when{
-                    owes!=null->FundOperationDraft(null,kind,owes.debtorId,owes.creditorId,owes.amountCents,activeGroupId)
-                    owed!=null->FundOperationDraft(null,kind,owed.debtorId,owed.creditorId,owed.amountCents,activeGroupId)
-                    else->FundOperationDraft(null,kind,fund?.id,null,groupId=activeGroupId)
-                }
-            }
-        }
+    /** Novo envio: from = fundo que envia, to = fundo que recebe (qualquer um pode ficar por escolher). */
+    fun newFundEnvio(from:Fund?,to:Fund?){
+        if(groupFunds.count{!it.archived}<2){fundNotice="Precisas de pelo menos dois fundos neste grupo para registar um envio.";return}
+        fundDraft=FundOperationDraft(null,from?.id,to?.id,groupId=activeGroupId)
     }
-    fun settleFundDebt(debt:FundDebt){fundDraft=FundOperationDraft(null,FundKind.LIQUIDACAO,debt.debtorId,debt.creditorId,debt.amountCents,activeGroupId,lockFunds=true)}
-    fun editFundOperation(op:FundOperation){fundDraft=FundOperationDraft(op,op.kind,op.fromFundId,op.toFundId,groupId=activeGroupId)}
+    fun settleFundDebt(debt:FundDebt){fundDraft=FundOperationDraft(null,debt.debtorId,debt.creditorId,debt.amountCents,activeGroupId,lockFunds=true)}
+    fun editFundOperation(op:FundOperation){fundDraft=FundOperationDraft(op,op.fromFundId,op.toFundId,groupId=activeGroupId)}
     androidx.activity.compose.BackHandler(enabled=section=="DetalheFundo"||section=="GrupoFundos"){
         if(section=="DetalheFundo"){section="GrupoFundos";activeFundId=null} else {section="Fundos";activeGroupId=null}
     }
@@ -932,16 +919,16 @@ class MainActivity : ComponentActivity() {
         listOf("Movimentos" to Icons.Default.ReceiptLong, "Orçamentos" to Icons.Default.PieChart, "Fundos" to Icons.Default.Savings, "Contas" to Icons.Default.AccountBalanceWallet).forEach { (label, icon) ->
             NavigationBarItem(selected=section==label || (section=="DetalheOrçamento" && label=="Orçamentos") || (section in listOf("GrupoFundos","DetalheFundo") && label=="Fundos"), onClick={section=label;selectedMovementIds=emptySet();activeFundId=null;activeGroupId=null}, icon={Icon(icon,label)}, label={Text(label, style=MaterialTheme.typography.labelSmall.copy(fontSize=9.sp,lineHeight=10.sp),maxLines=1,softWrap=false,textAlign=TextAlign.Center)}, colors=NavigationBarItemDefaults.colors(selectedIconColor=Green,selectedTextColor=Green,indicatorColor=Mint))
         }
-    } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="GrupoFundos"&&activeGroup?.archived==false)||(section=="DetalheFundo"&&activeFund?.archived==false&&activeGroup?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->{groupDialog=null;showGroupDialog=true};"GrupoFundos"->newFundOperation(when(groupTab){1->FundKind.EMPRESTIMO;2->FundKind.LIQUIDACAO;else->FundKind.ENTRADA},null);"DetalheFundo"->newFundOperation(FundKind.ENTRADA,activeFund);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
+    } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="GrupoFundos"&&activeGroup?.archived==false)||(section=="DetalheFundo"&&activeFund?.archived==false&&activeGroup?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->{groupDialog=null;showGroupDialog=true};"GrupoFundos"->newFundEnvio(null,null);"DetalheFundo"->newFundEnvio(activeFund,null);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
         when(section) {
             "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name)
             "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()})
             "GrupoFundos" -> FundGroupPage(Modifier.padding(pad), activeGroup, funds, fundOperations, fundAudit, fundLedger, groupTab, {groupTab=it}, groupSimplified, {groupSimplified=it}, fundHistory, {fundHistory=it},
                 {fund->activeFundId=fund.id;section="DetalheFundo"}, {fund->fundDialog=fund;showFundDialog=true}, {fundDialog=null;showFundDialog=true},
-                {kind->newFundOperation(kind,null)}, {op->editFundOperation(op)}, {op->pendingFundOpDelete=op}, {debt->settleFundDebt(debt)},
+                {newFundEnvio(null,null)}, {op->editFundOperation(op)}, {op->pendingFundOpDelete=op}, {debt->settleFundDebt(debt)},
                 {section="Fundos";activeGroupId=null})
             "DetalheFundo" -> FundDetailPage(Modifier.padding(pad), activeFund, groupFunds, fundOperations, fundLedger, activeGroup?.archived==true,
-                {kind->newFundOperation(kind,activeFund)},
+                {newFundEnvio(activeFund,null)}, {newFundEnvio(null,activeFund)},
                 {op->editFundOperation(op)},
                 {debt->settleFundDebt(debt)},
                 {fundDialog=activeFund;showFundDialog=true},
@@ -1018,10 +1005,9 @@ class MainActivity : ComponentActivity() {
     },{showFundDialog=false;fundDialog=null})
     if(showGroupDialog) FundGroupDialog(groupDialog,{name,description,done->fundsModel.saveGroup(groupDialog?.id,name,description,done)},{showGroupDialog=false;groupDialog=null})
     pendingFundOpDelete?.let{op->
-        val isDebt=op.kind==FundKind.EMPRESTIMO
         AlertDialog(
             onDismissRequest={pendingFundOpDelete=null},
-            title={Text(if(isDebt)"Eliminar dívida?" else "Eliminar ${FundKind.label(op.kind).lowercase()}?",color=Ink,fontWeight=FontWeight.Bold)},
+            title={Text("Eliminar envio?",color=Ink,fontWeight=FontWeight.Bold)},
             text={Text("${formatCents(op.amountCents)} de ${SimpleDateFormat("dd/MM/yyyy",Locale("pt","PT")).format(Date(op.date))}. O registo fica no histórico como eliminado.",color=Muted)},
             confirmButton={TextButton(onClick={
                 pendingFundOpDelete=null
@@ -1043,7 +1029,7 @@ class MainActivity : ComponentActivity() {
         )
     }
     pendingDebtMateImport?.let{data->
-        DebtMateImportDialog(data,funds,{balances,done->fundsModel.importDebtMate(data,balances){groupId,error->
+        DebtMateImportDialog(data,funds,{done->fundsModel.importDebtMate(data){groupId,error->
             done(error)
             if(error==null){fundNotice="Importação do grupo ${data.groupName} concluída.";activeFundId=null;groupTab=0;if(groupId!=null){activeGroupId=groupId;section="GrupoFundos"} else section="Fundos"}
         }},{pendingDebtMateImport=null})

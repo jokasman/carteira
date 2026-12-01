@@ -83,8 +83,7 @@ class FundsModel(private val dao: FinanceDao) : ViewModel() {
         val fund = dao.fundById(id)?.takeIf { !it.deleted } ?: return@change "Este fundo já não existe."
         if (archived) {
             val balance = computeFundLedger(activeFunds(), activeOperations()).balance(id)
-            if (balance.cashCents != 0L) return@change "Só podes arquivar um fundo com saldo real de 0,00 €."
-            if (balance.toPayCents != 0L || balance.toReceiveCents != 0L) return@change "Salda primeiro as dívidas deste fundo."
+            if (balance.toPayCents != 0L || balance.toReceiveCents != 0L) return@change "Só podes arquivar um fundo com saldo 0,00 €. Salda primeiro as dívidas."
         }
         dao.saveFund(fund.copy(archived = archived, updatedAt = System.currentTimeMillis()))
         null
@@ -99,14 +98,13 @@ class FundsModel(private val dao: FinanceDao) : ViewModel() {
 
     private fun auditFor(op: FundOperation, action: String, funds: List<Fund>, changes: String = "", now: Long): FundAudit {
         val names = funds.associate { it.id to it.name }
-        val (from, to) = fundAuditParties(op)
         val groupId = funds.firstOrNull { it.id == (op.toFundId ?: op.fromFundId) }?.groupId
         return FundAudit(id = UUID.randomUUID().toString(), groupId = groupId, action = action, kind = op.kind, recordId = op.id,
-            fromName = from?.let { names[it] }.orEmpty(), toName = to?.let { names[it] }.orEmpty(), amountCents = op.amountCents,
+            fromName = op.fromFundId?.let { names[it] }.orEmpty(), toName = op.toFundId?.let { names[it] }.orEmpty(), amountCents = op.amountCents,
             note = op.note, changes = changes, author = "Eu", createdAt = now)
     }
 
-    /** value.id vazio = nova operação. */
+    /** value.id vazio = novo envio. */
     fun saveOperation(value: FundOperation, onDone: (String?) -> Unit) = change(onDone) {
         val funds = activeFunds()
         val operations = activeOperations()
@@ -115,16 +113,14 @@ class FundsModel(private val dao: FinanceDao) : ViewModel() {
         val archivedIds = funds.filter { it.archived }.map { it.id }.toSet()
         val previousFunds = listOfNotNull(current?.fromFundId, current?.toFundId).toSet()
         if (listOfNotNull(value.fromFundId, value.toFundId).any { it in archivedIds && it !in previousFunds })
-            return@change "Não podes usar um fundo arquivado em novas operações."
-        val movesMoney = if (value.kind == FundKind.ENTRADA || value.kind == FundKind.SAIDA) true else value.movesMoney
+            return@change "Não podes usar um fundo arquivado em novos envios."
         val candidate = (current ?: value.copy(id = UUID.randomUUID().toString(), createdAt = now, sourceRef = null)).copy(
-            kind = value.kind,
+            kind = FundKind.ENVIO,
             fromFundId = value.fromFundId,
             toFundId = value.toFundId,
             amountCents = value.amountCents,
             date = value.date,
             note = cleanText(value.note, 200),
-            movesMoney = movesMoney,
             updatedAt = now,
             deleted = false
         )
@@ -158,13 +154,13 @@ class FundsModel(private val dao: FinanceDao) : ViewModel() {
     }
 
     /** onDone(groupId, erro). */
-    internal fun importDebtMate(data: DebtMateExport, initialBalances: Map<String, Long>, onDone: (String?, String?) -> Unit) = viewModelScope.launch {
+    internal fun importDebtMate(data: DebtMateExport, onDone: (String?, String?) -> Unit) = viewModelScope.launch {
         var groupId: String? = null
         val error = try {
             mutex.withLock {
                 val funds = dao.allFunds()
                 val operations = dao.allFundOperations()
-                val plan = planDebtMateImport(data, dao.allFundGroups(), funds, operations, dao.allFundAudit(), initialBalances)
+                val plan = planDebtMateImport(data, dao.allFundGroups(), funds, operations, dao.allFundAudit())
                 val changed = (plan.newFunds + plan.reusedFunds).associateBy { it.id }
                 val fundsAfter = funds.filter { !it.deleted }.map { changed[it.id] ?: it } + plan.newFunds
                 validateFundOperations(fundsAfter, operations.filter { !it.deleted } + plan.operations)?.let { return@withLock "Importação recusada: $it" }

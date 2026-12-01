@@ -183,7 +183,7 @@ data class BudgetKeyword(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
     }
 }
 
-@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class, FundGroup::class, FundAudit::class], version = 14, exportSchema = false)
+@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class, FundGroup::class, FundAudit::class], version = 15, exportSchema = false)
 abstract class FinanceDb : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
@@ -298,9 +298,19 @@ abstract class FinanceDb : RoomDatabase() {
                 db.execSQL("CREATE UNIQUE INDEX index_fund_audit_sourceRef ON fund_audit(sourceRef)")
             }
         }
+        // Fundos só com envios: dívidas e pagamentos passam a envios (mesma direção); entradas e saídas deixam de existir.
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE fund_operations SET kind = 'ENVIO' WHERE kind IN ('EMPRESTIMO', 'LIQUIDACAO')")
+                db.execSQL("UPDATE fund_operations SET deleted = 1, updatedAt = ? WHERE kind IN ('ENTRADA', 'SAIDA') AND deleted = 0", arrayOf<Any>(System.currentTimeMillis()))
+                // No histórico, as dívidas estavam como devedor → credor; um envio é do credor para o devedor.
+                db.execSQL("UPDATE fund_audit SET kind = 'ENVIO', fromName = toName, toName = fromName WHERE kind = 'EMPRESTIMO'")
+                db.execSQL("UPDATE fund_audit SET kind = 'ENVIO' WHERE kind = 'LIQUIDACAO'")
+            }
+        }
         fun get(context: Context): FinanceDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, FinanceDb::class.java, "carteira.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                 .build().also { instance = it }
         }
     }

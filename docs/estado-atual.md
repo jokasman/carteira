@@ -40,11 +40,11 @@ Atualizado em 8 de novembro de 2026.
 - Versão 1.10.0 (versionCode 33) junta os Fundos com o relatório PDF e a partilha por WhatsApp (antes só no branch `claude/intelligent-gates-0tv4f0`, versão 1.9.2).
 - Para futuros APKs: fazer push autorizado para `main`, esperar pelo workflow **Build Android APK**, descarregar o artefacto `Carteira-APK`, confirmar package/signature e copiar o `.apk` para **Carteira APKs** no Ambiente de Trabalho. Não adicionar APKs ao Git.
 
-## Fundos (1.9.0)
+## Fundos (1.12.0)
 
-- Novo separador **Fundos** (tabelas Room `funds` e `fund_operations`, migração 12→13). Operações: entrada, saída, empréstimo entre fundos (cria dívida) e liquidação. Valores em cêntimos.
-- Regras: saldo real nunca negativo no fim de cada dia; liquidação limitada ao valor em dívida; dívidas compensadas por par de fundos. Lógica em `Funds.kt`, ecrãs em `FundsUi.kt`, importação em `FundsImport.kt`.
-- Importação única do grupo "Gestão Appartes" do DebtMate a partir do ficheiro "Exportar para a Carteira" (menu do grupo no DebtMate). Os registos importados têm `movesMoney = false` e `sourceRef` para não duplicar.
+- Separador **Fundos** com grupos (como o DebtMate). Desde a 1.12.0 só existem **envios** entre fundos do mesmo grupo: quem recebe fica a dever a quem enviou. Não há valor real, entradas nem saídas; saldo = a receber − a pagar, pode ser negativo. Pedido explícito do utilizador.
+- Migração 14→15: dívidas (`EMPRESTIMO`) e pagamentos (`LIQUIDACAO`) passaram a `ENVIO` na mesma direção; entradas e saídas antigas ficaram marcadas como eliminadas; no histórico, as dívidas trocaram os nomes para quem enviou → quem recebeu.
+- Lógica em `Funds.kt`, base de dados em `FinanceDb.kt` (tabelas `fund_groups`, `funds`, `fund_operations`, `fund_audit`), ecrãs em `FundsUi.kt`, ações em `FundsModel.kt`, importação do DebtMate em `FundsImport.kt` (o DebtMate exporta grupo, entidades, dívidas, pagamentos e histórico).
 - Próximo passo combinado: espelhar os fundos no DebtMate para outras pessoas consultarem (Carteira é a fonte; edição por terceiros ainda por decidir).
 
 ## Decisões e verificação

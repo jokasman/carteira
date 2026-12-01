@@ -17,20 +17,18 @@ Aplicação nativa Android de finanças pessoais, construída com Kotlin, Jetpac
 
 ## Fundos
 
-No separador **Fundos** cada fundo tem um **saldo real** (o dinheiro que lá está) e um **saldo líquido** (real + a receber − a pagar). As operações são registadas à mão:
+No separador **Fundos** os fundos estão organizados em grupos, como no DebtMate. Os fundos são contas virtuais: não têm valor real nem entradas ou saídas, só **envios** entre eles.
 
-- **Entrada**: dinheiro que entra no fundo.
-- **Saída**: dinheiro gasto a partir do fundo.
-- **Empréstimo**: passa dinheiro de um fundo para outro; o fundo que recebe fica a dever ao que emprestou.
-- **Liquidação**: o fundo devedor devolve dinheiro ao credor, total ou parcialmente.
+- **Envio**: um fundo envia um valor a outro do mesmo grupo e quem recebe fica a dever esse valor a quem enviou. Na página de um fundo, **Enviar** e **Receber** registam o mesmo tipo de operação visto de cada lado.
+- Para saldar uma dívida, o devedor envia de volta (botão **Saldar**, com valor ajustável para liquidação parcial). Envios nos dois sentidos compensam-se.
+- **Saldo** de cada fundo = a receber − a pagar; pode ser negativo.
+- Cada grupo tem os separadores **Saldos** (modo bruto e simplificado), **Envios** e **Histórico** (criações, edições e eliminações, com filtros e ordenação).
 
-O saldo real de um fundo nunca pode ficar negativo (verificado no fim de cada dia, incluindo operações com data passada) e uma liquidação não pode exceder o que está em dívida. Se dois fundos se devem mutuamente, a lista mostra apenas a diferença. Um fundo só pode ser arquivado com saldo 0,00 € e sem dívidas, e só pode ser eliminado se não tiver operações.
-
-Os fundos e as operações usam identificadores UUID, data de alteração e marcação de eliminado, para mais tarde poderem ser espelhados no DebtMate.
+Um fundo só pode ser arquivado com saldo 0,00 € e só pode ser eliminado se não tiver envios. Os registos usam identificadores UUID, data de alteração e marcação de eliminado, para mais tarde poderem ser espelhados no DebtMate.
 
 ### Importar do DebtMate
 
-No DebtMate, abre o grupo, menu ⋮ → **Exportar para a Carteira** e guarda o ficheiro JSON. Na Carteira, em **Fundos → DebtMate**, escolhe esse ficheiro. Cada entidade passa a ser um fundo, cada dívida um empréstimo e cada pagamento uma liquidação. Estes registos importados contam só para as dívidas e não mexem nos saldos; durante a importação indica o saldo real atual de cada fundo novo. Importar novamente o mesmo ficheiro não duplica registos.
+No DebtMate, abre o grupo, menu ⋮ → **Exportar para a Carteira** e guarda o ficheiro JSON. Na Carteira, em **Fundos → DebtMate**, escolhe esse ficheiro. Cada entidade passa a ser um fundo; cada dívida "X deve a Y" passa a envio de Y para X e cada pagamento "X pagou a Y" a envio de X para Y, pelo que os saldos ficam iguais aos do DebtMate. O histórico do DebtMate também é importado. Importar novamente o mesmo ficheiro não duplica registos.
 
 ## Classificar movimentos com outra pessoa
 

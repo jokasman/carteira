@@ -10,11 +10,11 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 // Importação única de um grupo do DebtMate (ficheiro "Exportar para a Carteira").
-// Entidades -> fundos; dívidas -> empréstimos; pagamentos -> liquidações.
-// Os registos importados só contam para as dívidas: os saldos reais começam no "saldo inicial" indicado.
+// Entidades -> fundos. Cada dívida "X deve a Y" passa a envio de Y para X; cada pagamento "X pagou a Y" passa a envio de X para Y.
+// O saldo de cada fundo (a receber − a pagar) fica igual ao do DebtMate.
 
 internal data class DebtMateEntity(val id: String, val name: String, val note: String, val type: String = "other")
-/** Entrada do histórico do DebtMate; fromName/toName = devedor → credor (dívidas) ou quem paga → quem recebe (pagamentos). */
+/** Entrada do histórico do DebtMate, já convertida: fromName/toName = quem enviou → quem recebeu. */
 internal data class DebtMateAudit(
     val id: String, val action: String, val kind: String, val recordId: String?, val fromName: String, val toName: String,
     val amountCents: Long, val note: String, val changes: String, val author: String, val date: Long
@@ -90,7 +90,8 @@ internal fun parseDebtMateExport(raw: String): DebtMateExport {
     val audit = (0 until auditJson.length()).mapNotNull { i ->
         val a = auditJson.optJSONObject(i) ?: return@mapNotNull null
         val id = a.text("audit_id"); val action = a.text("action")
-        val kind = when { action.startsWith("debt_") -> FundKind.EMPRESTIMO; action.startsWith("payment_") -> FundKind.LIQUIDACAO; else -> null }
+        val isDebt = action.startsWith("debt_")
+        val kind = if (isDebt || action.startsWith("payment_")) FundKind.ENVIO else null
         val verb = when { action.endsWith("_created") -> FundAuditAction.CREATED; action.endsWith("_updated") -> FundAuditAction.UPDATED; action.endsWith("_deleted") -> FundAuditAction.DELETED; else -> null }
         val date = parseDebtMateDate(a.text("created_at")) ?: parseDebtMateDate(a.text("deleted_at"))
         val cents = amountToCents(if (a.isNull("amount")) null else a.opt("amount")) ?: 0L
@@ -107,7 +108,9 @@ internal fun parseDebtMateExport(raw: String): DebtMateExport {
             }.joinToString("\n")
         }.orEmpty()
         DebtMateAudit(id, verb, kind, a.text("record_id").ifBlank { a.text("original_record_id") }.ifBlank { null },
-            a.text("entity_from_name"), a.text("entity_to_name"), cents, a.text("note"), changes,
+            // Dívida "devedor → credor" = envio do credor para o devedor.
+            if (isDebt) a.text("entity_to_name") else a.text("entity_from_name"),
+            if (isDebt) a.text("entity_from_name") else a.text("entity_to_name"), cents, a.text("note"), changes,
             a.text("created_by_user_name").ifBlank { a.text("deleted_by_user_name") }, date)
     }.distinctBy { it.id }
     return DebtMateExport(group.text("group_id"), group.text("name").ifBlank { "DebtMate" }, group.text("description"), entities, debts, payments, skipped, audit)
@@ -126,7 +129,7 @@ internal data class DebtMateImportPlan(
 )
 
 /**
- * Prepara os registos a gravar. initialBalances: entity_id -> saldo real atual (cêntimos), só para fundos novos.
+ * Prepara os registos a gravar.
  * Repetir a importação não duplica grupo, fundos, registos nem histórico (sourceRef).
  */
 internal fun planDebtMateImport(
@@ -135,7 +138,6 @@ internal fun planDebtMateImport(
     existingFunds: List<Fund>,
     existingOperations: List<FundOperation>,
     existingAudit: List<FundAudit>,
-    initialBalances: Map<String, Long>,
     now: Long = System.currentTimeMillis(),
     newId: () -> String = { UUID.randomUUID().toString() }
 ): DebtMateImportPlan {
@@ -175,15 +177,16 @@ internal fun planDebtMateImport(
     data.debts.forEach { d ->
         val ref = debtMateDebtRef(d.id)
         if (ref in existingRefs) { already++; return@forEach }
-        // Devedor deve ao credor: o credor "emprestou" ao devedor.
-        ops += FundOperation(id = newId(), kind = FundKind.EMPRESTIMO, fromFundId = fundIdByEntity[d.toId], toFundId = fundIdByEntity[d.fromId],
-            amountCents = d.amountCents, date = d.date, note = d.note, movesMoney = false, sourceRef = ref, createdAt = now, updatedAt = now)
+        // Devedor deve ao credor: o credor enviou ao devedor.
+        ops += FundOperation(id = newId(), kind = FundKind.ENVIO, fromFundId = fundIdByEntity[d.toId], toFundId = fundIdByEntity[d.fromId],
+            amountCents = d.amountCents, date = d.date, note = d.note, sourceRef = ref, createdAt = now, updatedAt = now)
     }
     data.payments.forEach { p ->
         val ref = debtMatePaymentRef(p.id)
         if (ref in existingRefs) { already++; return@forEach }
-        ops += FundOperation(id = newId(), kind = FundKind.LIQUIDACAO, fromFundId = fundIdByEntity[p.fromId], toFundId = fundIdByEntity[p.toId],
-            amountCents = p.amountCents, date = p.date, note = p.note, movesMoney = false, sourceRef = ref, createdAt = now, updatedAt = now)
+        // Quem pagou enviou a quem recebeu.
+        ops += FundOperation(id = newId(), kind = FundKind.ENVIO, fromFundId = fundIdByEntity[p.fromId], toFundId = fundIdByEntity[p.toId],
+            amountCents = p.amountCents, date = p.date, note = p.note, sourceRef = ref, createdAt = now, updatedAt = now)
     }
     val audit = mutableListOf<FundAudit>()
     val existingAuditRefs = existingAudit.mapNotNull { it.sourceRef }.toSet()
@@ -193,20 +196,8 @@ internal fun planDebtMateImport(
                 amountCents = a.amountCents, note = a.note, changes = a.changes, author = a.author.ifBlank { "DebtMate" }, sourceRef = debtMateAuditRef(a.id), createdAt = a.date)
         }
     } else ops.forEach { op ->
-        val (from, to) = fundAuditParties(op)
-        audit += FundAudit(id = newId(), groupId = group.id, action = FundAuditAction.CREATED, kind = op.kind, recordId = op.id, fromName = name(from), toName = name(to),
+        audit += FundAudit(id = newId(), groupId = group.id, action = FundAuditAction.CREATED, kind = op.kind, recordId = op.id, fromName = name(op.fromFundId), toName = name(op.toFundId),
             amountCents = op.amountCents, note = op.note, author = "DebtMate", createdAt = op.date)
-    }
-    val newByEntity = newFunds.associateBy { fund -> data.entities.first { debtMateEntityRef(it.id) == fund.sourceRef }.id }
-    initialBalances.forEach { (entityId, cents) ->
-        val fund = newByEntity[entityId] ?: return@forEach
-        if (cents > 0) {
-            val op = FundOperation(id = newId(), kind = FundKind.ENTRADA, fromFundId = null, toFundId = fund.id,
-                amountCents = cents, date = now, note = "Saldo inicial", createdAt = now, updatedAt = now)
-            ops += op
-            audit += FundAudit(id = newId(), groupId = group.id, action = FundAuditAction.CREATED, kind = op.kind, recordId = op.id, fromName = "", toName = fund.name,
-                amountCents = cents, note = op.note, author = "Eu", createdAt = now)
-        }
     }
     return DebtMateImportPlan(group, existingGroup == null, newFunds, reused.distinctBy { it.id }, ops, audit, already)
 }
