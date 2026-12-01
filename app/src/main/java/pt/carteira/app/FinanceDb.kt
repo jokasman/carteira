@@ -161,13 +161,29 @@ data class BudgetKeyword(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
     @Query("SELECT * FROM fund_operations WHERE id = :id LIMIT 1") suspend fun fundOperationById(id: String): FundOperation?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveFund(value: Fund)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveFundOperation(value: FundOperation)
-    @Transaction suspend fun saveFundsAndOperations(funds: List<Fund>, operations: List<FundOperation>) {
+    @Query("SELECT * FROM fund_groups WHERE deleted = 0 ORDER BY name COLLATE NOCASE") fun fundGroups(): Flow<List<FundGroup>>
+    @Query("SELECT * FROM fund_groups") suspend fun allFundGroups(): List<FundGroup>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveFundGroup(value: FundGroup)
+    @Query("SELECT * FROM fund_audit ORDER BY createdAt DESC") fun fundAudit(): Flow<List<FundAudit>>
+    @Query("SELECT * FROM fund_audit") suspend fun allFundAudit(): List<FundAudit>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addFundAudit(value: FundAudit)
+    @Transaction suspend fun saveFundOperationWithAudit(operation: FundOperation, audit: FundAudit?) {
+        saveFundOperation(operation)
+        audit?.let { addFundAudit(it) }
+    }
+    @Transaction suspend fun saveFundImport(group: FundGroup, funds: List<Fund>, operations: List<FundOperation>, audit: List<FundAudit>) {
+        saveFundGroup(group)
         funds.forEach { saveFund(it) }
         operations.forEach { saveFundOperation(it) }
+        audit.forEach { addFundAudit(it) }
+    }
+    @Transaction suspend fun saveFundGroupAndFunds(group: FundGroup, funds: List<Fund>) {
+        saveFundGroup(group)
+        funds.forEach { saveFund(it) }
     }
 }
 
-@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class], version = 13, exportSchema = false)
+@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class, FundGroup::class, FundAudit::class], version = 14, exportSchema = false)
 abstract class FinanceDb : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
@@ -271,9 +287,20 @@ abstract class FinanceDb : RoomDatabase() {
                 db.execSQL("CREATE UNIQUE INDEX index_fund_operations_sourceRef ON fund_operations(sourceRef)")
             }
         }
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE fund_groups (id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, archived INTEGER NOT NULL, sourceRef TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("ALTER TABLE funds ADD COLUMN groupId TEXT")
+                db.execSQL("ALTER TABLE funds ADD COLUMN entityType TEXT NOT NULL DEFAULT 'account'")
+                db.execSQL("CREATE INDEX index_funds_groupId ON funds(groupId)")
+                db.execSQL("CREATE TABLE fund_audit (id TEXT NOT NULL, groupId TEXT, action TEXT NOT NULL, kind TEXT NOT NULL, recordId TEXT, fromName TEXT NOT NULL, toName TEXT NOT NULL, amountCents INTEGER NOT NULL, note TEXT NOT NULL, changes TEXT NOT NULL, author TEXT NOT NULL, sourceRef TEXT, createdAt INTEGER NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("CREATE INDEX index_fund_audit_groupId ON fund_audit(groupId)")
+                db.execSQL("CREATE UNIQUE INDEX index_fund_audit_sourceRef ON fund_audit(sourceRef)")
+            }
+        }
         fun get(context: Context): FinanceDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, FinanceDb::class.java, "carteira.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                 .build().also { instance = it }
         }
     }

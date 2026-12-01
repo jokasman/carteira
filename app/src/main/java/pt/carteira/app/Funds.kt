@@ -1,5 +1,6 @@
 package pt.carteira.app
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -13,7 +14,20 @@ import java.util.Locale
 // Fundos: dinheiro posto de parte para um fim (ex.: manutenção do carro), separado dos movimentos do banco.
 // Os identificadores são UUID e cada registo guarda updatedAt/deleted para poder ser espelhado noutro serviço.
 
-@Entity(tableName = "funds")
+/** Grupo de fundos (equivalente ao grupo do DebtMate). As dívidas só existem entre fundos do mesmo grupo. */
+@Entity(tableName = "fund_groups")
+data class FundGroup(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val archived: Boolean = false,
+    val sourceRef: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deleted: Boolean = false
+)
+
+@Entity(tableName = "funds", indices = [Index(value = ["groupId"])])
 data class Fund(
     @PrimaryKey val id: String,
     val name: String,
@@ -22,8 +36,50 @@ data class Fund(
     val sourceRef: String? = null,
     val createdAt: Long,
     val updatedAt: Long,
-    val deleted: Boolean = false
+    val deleted: Boolean = false,
+    val groupId: String? = null,
+    /** Como no DebtMate: person, account, company ou other. */
+    @ColumnInfo(defaultValue = "account") val entityType: String = "account"
 )
+
+object FundEntityType {
+    val all = listOf("person", "account", "company", "other")
+    fun label(type: String) = when (type) {
+        "person" -> "Pessoa"
+        "account" -> "Conta"
+        "company" -> "Empresa"
+        else -> "Outro"
+    }
+    fun normalize(type: String?) = type?.takeIf { it in all } ?: "other"
+}
+
+/**
+ * Histórico imutável (como o audit log do DebtMate): uma linha por criação, edição ou eliminação.
+ * fromName/toName seguem o DebtMate: devedor → credor nas dívidas, quem paga → quem recebe nos pagamentos.
+ * changes: uma alteração por linha, "campo\tantes\tdepois".
+ */
+@Entity(tableName = "fund_audit", indices = [Index(value = ["groupId"]), Index(value = ["sourceRef"], unique = true)])
+data class FundAudit(
+    @PrimaryKey val id: String,
+    val groupId: String?,
+    val action: String,
+    val kind: String,
+    val recordId: String?,
+    val fromName: String,
+    val toName: String,
+    val amountCents: Long,
+    val note: String = "",
+    val changes: String = "",
+    val author: String = "",
+    val sourceRef: String? = null,
+    val createdAt: Long
+)
+
+object FundAuditAction {
+    const val CREATED = "created"
+    const val UPDATED = "updated"
+    const val DELETED = "deleted"
+}
 
 /**
  * ENTRADA: toFundId recebe dinheiro de fora.
@@ -60,8 +116,8 @@ object FundKind {
     fun label(kind: String) = when (kind) {
         ENTRADA -> "Entrada"
         SAIDA -> "Saída"
-        EMPRESTIMO -> "Empréstimo"
-        LIQUIDACAO -> "Liquidação"
+        EMPRESTIMO -> "Dívida"
+        LIQUIDACAO -> "Pagamento"
         else -> kind
     }
 }
@@ -161,24 +217,27 @@ private fun kindOrder(kind: String) = when (kind) {
  * e liquidações nunca superiores ao que o devedor deve ao credor nesse momento.
  */
 fun validateFundOperations(funds: List<Fund>, operations: List<FundOperation>): String? {
-    val names = funds.filter { !it.deleted }.associate { it.id to it.name }
-    fun name(id: String?) = id?.let { names[it] } ?: "?"
+    val byId = funds.filter { !it.deleted }.associateBy { it.id }
+    fun name(id: String?) = id?.let { byId[it]?.name } ?: "?"
     val active = operations.filter { !it.deleted }
     active.forEach { op ->
         if (op.amountCents <= 0) return "O montante tem de ser pelo menos 0,01 €."
         val structureOk = when (op.kind) {
-            FundKind.ENTRADA -> op.fromFundId == null && op.toFundId != null
-            FundKind.SAIDA -> op.fromFundId != null && op.toFundId == null
+            FundKind.ENTRADA -> op.fromFundId == null && op.toFundId != null && op.movesMoney
+            FundKind.SAIDA -> op.fromFundId != null && op.toFundId == null && op.movesMoney
             FundKind.EMPRESTIMO, FundKind.LIQUIDACAO -> op.fromFundId != null && op.toFundId != null && op.fromFundId != op.toFundId
             else -> false
         }
         if (!structureOk) return "Operação inválida: escolhe fundos diferentes e adequados ao tipo de operação."
-        listOfNotNull(op.fromFundId, op.toFundId).forEach { if (it !in names) return "Um dos fundos escolhidos já não existe." }
+        listOfNotNull(op.fromFundId, op.toFundId).forEach { if (it !in byId) return "Um dos fundos escolhidos já não existe." }
+        if (op.fromFundId != null && op.toFundId != null && byId[op.fromFundId]?.groupId != byId[op.toFundId]?.groupId)
+            return "${name(op.fromFundId)} e ${name(op.toFundId)} pertencem a grupos diferentes."
     }
     val cash = HashMap<String, Long>()
     val pairs = HashMap<Pair<String, String>, Long>()
     active.groupBy { fundDayStart(it.date) }.toSortedMap().forEach { (day, dayOps) ->
         dayOps.sortedWith(compareBy<FundOperation> { kindOrder(it.kind) }.thenBy { it.createdAt }.thenBy { it.id }).forEach { op ->
+            // Pagamentos que movimentam saldos não podem exceder a dívida; os que só contam para a dívida seguem o DebtMate (sem limite).
             if (op.kind == FundKind.LIQUIDACAO && op.movesMoney) {
                 val owed = pairs.owedBetween(op.fromFundId!!, op.toFundId!!)
                 if (op.amountCents > owed) {
@@ -196,19 +255,68 @@ fun validateFundOperations(funds: List<Fund>, operations: List<FundOperation>): 
     return null
 }
 
-/** Descrição de uma operação vista a partir de um fundo (ex.: "Empréstimo para Férias"). */
+/**
+ * Modo simplificado do DebtMate: a partir do saldo de dívidas de cada fundo (a receber − a pagar),
+ * propõe o menor número de pagamentos (maiores devedores pagam aos maiores credores).
+ */
+fun simplifyFundDebts(funds: List<Fund>, ledger: FundLedger): List<FundDebt> {
+    val net = funds.associate { it.id to ledger.balance(it.id).let { b -> b.toReceiveCents - b.toPayCents } }
+    val debtors = net.filter { it.value < 0 }.map { it.key to -it.value }.sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first }).toMutableList()
+    val creditors = net.filter { it.value > 0 }.map { it.key to it.value }.sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first }).toMutableList()
+    val result = mutableListOf<FundDebt>()
+    var i = 0; var j = 0
+    while (i < debtors.size && j < creditors.size) {
+        val amount = minOf(debtors[i].second, creditors[j].second)
+        if (amount > 0) result += FundDebt(debtors[i].first, creditors[j].first, amount)
+        debtors[i] = debtors[i].first to debtors[i].second - amount
+        creditors[j] = creditors[j].first to creditors[j].second - amount
+        if (debtors[i].second == 0L) i++
+        if (creditors[j].second == 0L) j++
+    }
+    return result
+}
+
+/** Partes no estilo do DebtMate: (devedor ou quem paga, credor ou quem recebe). */
+fun fundAuditParties(op: FundOperation): Pair<String?, String?> = when (op.kind) {
+    FundKind.EMPRESTIMO -> op.toFundId to op.fromFundId
+    else -> op.fromFundId to op.toFundId
+}
+
+/** Alterações entre duas versões de uma operação, no formato de FundAudit.changes. */
+fun describeFundChanges(before: FundOperation, after: FundOperation, fundName: (String?) -> String): String {
+    val lines = mutableListOf<Triple<String, String, String>>()
+    fun add(field: String, a: String, b: String) { if (a != b) lines += Triple(field, a, b) }
+    add("tipo", FundKind.label(before.kind), FundKind.label(after.kind))
+    val (bFrom, bTo) = fundAuditParties(before)
+    val (aFrom, aTo) = fundAuditParties(after)
+    val firstLabel = when (after.kind) { FundKind.EMPRESTIMO -> "devedor"; FundKind.LIQUIDACAO -> "quem pagou"; else -> "fundo" }
+    val secondLabel = when (after.kind) { FundKind.EMPRESTIMO -> "credor"; else -> "quem recebeu" }
+    add(firstLabel, bFrom?.let(fundName) ?: bTo?.let(fundName).orEmpty(), aFrom?.let(fundName) ?: aTo?.let(fundName).orEmpty())
+    if (after.kind == FundKind.EMPRESTIMO || after.kind == FundKind.LIQUIDACAO) add(secondLabel, bTo?.let(fundName).orEmpty(), aTo?.let(fundName).orEmpty())
+    add("valor", formatCents(before.amountCents), formatCents(after.amountCents))
+    add("data", formatDay(before.date), formatDay(after.date))
+    add("nota", before.note, after.note)
+    add("movimenta saldos", if (before.movesMoney) "sim" else "não", if (after.movesMoney) "sim" else "não")
+    return lines.joinToString("\n") { (f, a, b) -> "$f\t$a\t$b" }
+}
+
+fun parseFundChanges(changes: String): List<Triple<String, String, String>> =
+    changes.lines().mapNotNull { line -> line.split('\t').takeIf { it.size == 3 }?.let { Triple(it[0], it[1], it[2]) } }
+
+/** Descrição de uma operação vista a partir de um fundo (ex.: "Deve a Carro"). */
 fun describeFundOperation(op: FundOperation, perspectiveFundId: String?, fundName: (String?) -> String): String = when (op.kind) {
     FundKind.ENTRADA -> if (perspectiveFundId == null) "Entrada em ${fundName(op.toFundId)}" else "Entrada"
     FundKind.SAIDA -> if (perspectiveFundId == null) "Saída de ${fundName(op.fromFundId)}" else "Saída"
+    // Como no DebtMate: "X deve a Y" e "X pagou a Y".
     FundKind.EMPRESTIMO -> when (perspectiveFundId) {
-        op.fromFundId -> "Empréstimo a ${fundName(op.toFundId)}"
-        op.toFundId -> "Empréstimo de ${fundName(op.fromFundId)}"
-        else -> "${fundName(op.fromFundId)} emprestou a ${fundName(op.toFundId)}"
+        op.toFundId -> "Deve a ${fundName(op.fromFundId)}"
+        op.fromFundId -> "${fundName(op.toFundId)} deve"
+        else -> "${fundName(op.toFundId)} deve a ${fundName(op.fromFundId)}"
     }
     FundKind.LIQUIDACAO -> when (perspectiveFundId) {
-        op.fromFundId -> "Devolução a ${fundName(op.toFundId)}"
-        op.toFundId -> "Devolução de ${fundName(op.fromFundId)}"
-        else -> "${fundName(op.fromFundId)} devolveu a ${fundName(op.toFundId)}"
+        op.fromFundId -> "Pagou a ${fundName(op.toFundId)}"
+        op.toFundId -> "${fundName(op.fromFundId)} pagou"
+        else -> "${fundName(op.fromFundId)} pagou a ${fundName(op.toFundId)}"
     }
     else -> op.kind
 }

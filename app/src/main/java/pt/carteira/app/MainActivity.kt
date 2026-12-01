@@ -698,17 +698,28 @@ class MainActivity : ComponentActivity() {
     var pendingClassificationImport by remember { mutableStateOf<ClassificationImportPreview?>(null) }
     var classificationImporting by remember { mutableStateOf(false) }
     var classificationImportedMessage by remember { mutableStateOf<String?>(null) }
-    val funds by fundsModel.funds.collectAsState(); val fundOperations by fundsModel.operations.collectAsState()
+    val fundGroups by fundsModel.groups.collectAsState(); val funds by fundsModel.funds.collectAsState()
+    val fundOperations by fundsModel.operations.collectAsState(); val fundAudit by fundsModel.audit.collectAsState()
     val fundLedger=remember(funds,fundOperations){computeFundLedger(funds,fundOperations)}
+    var activeGroupId by remember { mutableStateOf<String?>(null) }
     var activeFundId by remember { mutableStateOf<String?>(null) }
+    var groupTab by remember { mutableIntStateOf(0) }
+    var groupSimplified by remember { mutableStateOf(false) }
+    var fundHistory by remember { mutableStateOf(FundHistoryState()) }
+    var showInactiveGroups by remember { mutableStateOf(false) }
+    var groupMenuExpanded by remember { mutableStateOf(false) }
     var fundDraft by remember { mutableStateOf<FundOperationDraft?>(null) }
     var fundDialog by remember { mutableStateOf<Fund?>(null) }
     var showFundDialog by remember { mutableStateOf(false) }
-    var showArchivedFunds by remember { mutableStateOf(false) }
+    var groupDialog by remember { mutableStateOf<FundGroup?>(null) }
+    var showGroupDialog by remember { mutableStateOf(false) }
     var pendingFundDelete by remember { mutableStateOf<Fund?>(null) }
+    var pendingFundOpDelete by remember { mutableStateOf<FundOperation?>(null) }
     var pendingDebtMateImport by remember { mutableStateOf<DebtMateExport?>(null) }
     var fundNotice by remember { mutableStateOf<String?>(null) }
+    val activeGroup=fundGroups.firstOrNull{it.id==activeGroupId}
     val activeFund=funds.firstOrNull{it.id==activeFundId}
+    val groupFunds=remember(funds,activeGroupId){funds.filter{it.groupId==activeGroupId}}
     val debtMatePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null) coroutineScope.launch {
             try {
@@ -723,26 +734,30 @@ class MainActivity : ComponentActivity() {
         }
     }
     fun openDebtMatePicker(){fundNotice=null;debtMatePicker.launch(arrayOf("application/json","text/json","text/plain","*/*"))}
+    fun openFundGroup(group:FundGroup){activeGroupId=group.id;activeFundId=null;section="GrupoFundos"}
     fun newFundOperation(kind:String,fund:Fund?){
-        val usable=funds.filter{!it.archived}
+        val usable=groupFunds.filter{!it.archived}
         if(usable.isEmpty()){fundDialog=null;showFundDialog=true;return}
-        val base=fund?:usable.first()
         fundDraft=when(kind){
-            FundKind.ENTRADA->FundOperationDraft(null,kind,null,base.id)
-            FundKind.SAIDA->FundOperationDraft(null,kind,base.id,null)
-            FundKind.EMPRESTIMO->FundOperationDraft(null,kind,base.id,null)
+            FundKind.ENTRADA->FundOperationDraft(null,kind,null,(fund?:usable.first()).id,groupId=activeGroupId)
+            FundKind.SAIDA->FundOperationDraft(null,kind,(fund?:usable.first()).id,null,groupId=activeGroupId)
+            FundKind.EMPRESTIMO->FundOperationDraft(null,kind,null,fund?.id,groupId=activeGroupId)
             else->{
-                val owes=fundLedger.debts.firstOrNull{it.debtorId==base.id}
-                val owed=fundLedger.debts.firstOrNull{it.creditorId==base.id}
+                val owes=fund?.let{f->fundLedger.debts.firstOrNull{it.debtorId==f.id}}
+                val owed=fund?.let{f->fundLedger.debts.firstOrNull{it.creditorId==f.id}}
                 when{
-                    owes!=null->FundOperationDraft(null,kind,owes.debtorId,owes.creditorId,owes.amountCents)
-                    owed!=null->FundOperationDraft(null,kind,owed.debtorId,owed.creditorId,owed.amountCents)
-                    else->FundOperationDraft(null,kind,base.id,null)
+                    owes!=null->FundOperationDraft(null,kind,owes.debtorId,owes.creditorId,owes.amountCents,activeGroupId)
+                    owed!=null->FundOperationDraft(null,kind,owed.debtorId,owed.creditorId,owed.amountCents,activeGroupId)
+                    else->FundOperationDraft(null,kind,fund?.id,null,groupId=activeGroupId)
                 }
             }
         }
     }
-    androidx.activity.compose.BackHandler(enabled=section=="DetalheFundo"){section="Fundos";activeFundId=null}
+    fun settleFundDebt(debt:FundDebt){fundDraft=FundOperationDraft(null,FundKind.LIQUIDACAO,debt.debtorId,debt.creditorId,debt.amountCents,activeGroupId,lockFunds=true)}
+    fun editFundOperation(op:FundOperation){fundDraft=FundOperationDraft(op,op.kind,op.fromFundId,op.toFundId,groupId=activeGroupId)}
+    androidx.activity.compose.BackHandler(enabled=section=="DetalheFundo"||section=="GrupoFundos"){
+        if(section=="DetalheFundo"){section="GrupoFundos";activeFundId=null} else {section="Fundos";activeGroupId=null}
+    }
     val csvPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null) coroutineScope.launch {
             try {
@@ -863,7 +878,7 @@ class MainActivity : ComponentActivity() {
     }
     val activeBudget = budgets.firstOrNull { it.id == activeBudgetId }
     val canAddBudgetMovement = activeBudget != null && selectedBudgetMonth == currentMonthStart() && budgetVisibleInMonth(activeBudget, selectedBudgetMonth) && (activeBudget.id to selectedBudgetMonth) !in closedKeys
-    val pageTitle = when (section) { "DetalheOrçamento" -> activeBudget?.name ?: "Orçamento"; "DetalheFundo" -> activeFund?.name ?: "Fundo"; else -> section }
+    val pageTitle = when (section) { "DetalheOrçamento" -> activeBudget?.name ?: "Orçamento"; "GrupoFundos" -> activeGroup?.name ?: "Grupo"; "DetalheFundo" -> activeFund?.name ?: "Fundo"; else -> section }
     Scaffold(containerColor=Paper, topBar={
         Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(horizontal=22.dp, vertical=18.dp), verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(if(section in listOf("Movimentos","Orçamentos","DetalheOrçamento")&&activeAccount!=null)"CARTEIRA · ${activeAccount.name.uppercase()}" else "CARTEIRA", style=MaterialTheme.typography.labelMedium, color=Green, fontWeight=FontWeight.Bold, maxLines=1); Text(pageTitle, style=MaterialTheme.typography.headlineSmall, color=Ink, fontWeight=FontWeight.Bold) }
@@ -893,26 +908,46 @@ class MainActivity : ComponentActivity() {
                     DropdownMenuItem(text={Text("Partilhar relatório PDF")},leadingIcon={Icon(Icons.Default.PictureAsPdf,null,tint=Green)},onClick={budgetMenuExpanded=false;shareBudgetsReport()})
                 }
               }
-            } else if(section=="Fundos") TextButton(onClick={fundDialog=null;showFundDialog=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.Add,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("Fundo",color=Green)}
-            else if(section=="DetalheFundo") TextButton(onClick={section="Fundos";activeFundId=null},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.ChevronLeft,null,tint=Green,modifier=Modifier.size(18.dp));Text("Fundos",color=Green)}
+            } else if(section=="Fundos") TextButton(onClick={groupDialog=null;showGroupDialog=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.Add,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("Grupo",color=Green)}
+            else if(section=="GrupoFundos") Row(verticalAlignment=Alignment.CenterVertically){
+                TextButton(onClick={section="Fundos";activeGroupId=null},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.ChevronLeft,null,tint=Green,modifier=Modifier.size(18.dp));Text("Grupos",color=Green)}
+                Box {
+                    IconButton(onClick={groupMenuExpanded=true}){Icon(Icons.Default.MoreVert,"Menu do grupo",tint=Green)}
+                    DropdownMenu(expanded=groupMenuExpanded,onDismissRequest={groupMenuExpanded=false}){
+                        DropdownMenuItem(text={Text("Editar grupo")},leadingIcon={Icon(Icons.Default.Edit,null)},onClick={groupMenuExpanded=false;groupDialog=activeGroup;showGroupDialog=true})
+                        DropdownMenuItem(text={Text("Adicionar fundo")},leadingIcon={Icon(Icons.Default.PersonAdd,null)},enabled=activeGroup?.archived==false,onClick={groupMenuExpanded=false;fundDialog=null;showFundDialog=true})
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text={Text(if(activeGroup?.archived==true)"Reativar grupo" else "Arquivar grupo")},
+                            leadingIcon={Icon(if(activeGroup?.archived==true)Icons.Default.Unarchive else Icons.Default.Archive,null)},
+                            onClick={groupMenuExpanded=false;activeGroup?.let{g->fundsModel.setGroupArchived(g.id,!g.archived){error->fundNotice=error?:if(g.archived)"Grupo reativado." else "Grupo arquivado."}}}
+                        )
+                    }
+                }
+            }
+            else if(section=="DetalheFundo") TextButton(onClick={section="GrupoFundos";activeFundId=null},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.ChevronLeft,null,tint=Green,modifier=Modifier.size(18.dp));Text("Grupo",color=Green)}
             else if(section!="DetalheOrçamento") IconButton(onClick={addMovement(if(section=="DetalheOrçamento")activeBudgetId else null)}) { Icon(Icons.Default.Add, "Novo movimento", tint=Green) }
         }
     }, bottomBar={ NavigationBar(containerColor=Color.White) {
         listOf("Movimentos" to Icons.Default.ReceiptLong, "Orçamentos" to Icons.Default.PieChart, "Fundos" to Icons.Default.Savings, "Contas" to Icons.Default.AccountBalanceWallet).forEach { (label, icon) ->
-            NavigationBarItem(selected=section==label || (section=="DetalheOrçamento" && label=="Orçamentos") || (section=="DetalheFundo" && label=="Fundos"), onClick={section=label;selectedMovementIds=emptySet();activeFundId=null}, icon={Icon(icon,label)}, label={Text(label, style=MaterialTheme.typography.labelSmall.copy(fontSize=9.sp,lineHeight=10.sp),maxLines=1,softWrap=false,textAlign=TextAlign.Center)}, colors=NavigationBarItemDefaults.colors(selectedIconColor=Green,selectedTextColor=Green,indicatorColor=Mint))
+            NavigationBarItem(selected=section==label || (section=="DetalheOrçamento" && label=="Orçamentos") || (section in listOf("GrupoFundos","DetalheFundo") && label=="Fundos"), onClick={section=label;selectedMovementIds=emptySet();activeFundId=null;activeGroupId=null}, icon={Icon(icon,label)}, label={Text(label, style=MaterialTheme.typography.labelSmall.copy(fontSize=9.sp,lineHeight=10.sp),maxLines=1,softWrap=false,textAlign=TextAlign.Center)}, colors=NavigationBarItemDefaults.colors(selectedIconColor=Green,selectedTextColor=Green,indicatorColor=Mint))
         }
-    } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="DetalheFundo"&&activeFund?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->newFundOperation(FundKind.ENTRADA,null);"DetalheFundo"->newFundOperation(FundKind.ENTRADA,activeFund);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
+    } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="GrupoFundos"&&activeGroup?.archived==false)||(section=="DetalheFundo"&&activeFund?.archived==false&&activeGroup?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->{groupDialog=null;showGroupDialog=true};"GrupoFundos"->newFundOperation(when(groupTab){1->FundKind.EMPRESTIMO;2->FundKind.LIQUIDACAO;else->FundKind.ENTRADA},null);"DetalheFundo"->newFundOperation(FundKind.ENTRADA,activeFund);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
         when(section) {
             "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name)
-            "Fundos" -> FundsPage(Modifier.padding(pad), funds, fundLedger, showArchivedFunds, {showArchivedFunds=it}, {fund->activeFundId=fund.id;section="DetalheFundo"}, {fundDialog=null;showFundDialog=true}, {debt->fundDraft=FundOperationDraft(null,FundKind.LIQUIDACAO,debt.debtorId,debt.creditorId,debt.amountCents)}, {openDebtMatePicker()})
-            "DetalheFundo" -> FundDetailPage(Modifier.padding(pad), activeFund, funds, fundOperations, fundLedger,
+            "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()})
+            "GrupoFundos" -> FundGroupPage(Modifier.padding(pad), activeGroup, funds, fundOperations, fundAudit, fundLedger, groupTab, {groupTab=it}, groupSimplified, {groupSimplified=it}, fundHistory, {fundHistory=it},
+                {fund->activeFundId=fund.id;section="DetalheFundo"}, {fund->fundDialog=fund;showFundDialog=true}, {fundDialog=null;showFundDialog=true},
+                {kind->newFundOperation(kind,null)}, {op->editFundOperation(op)}, {op->pendingFundOpDelete=op}, {debt->settleFundDebt(debt)},
+                {section="Fundos";activeGroupId=null})
+            "DetalheFundo" -> FundDetailPage(Modifier.padding(pad), activeFund, groupFunds, fundOperations, fundLedger, activeGroup?.archived==true,
                 {kind->newFundOperation(kind,activeFund)},
-                {op->fundDraft=FundOperationDraft(op,op.kind,op.fromFundId,op.toFundId)},
-                {debt->fundDraft=FundOperationDraft(null,FundKind.LIQUIDACAO,debt.debtorId,debt.creditorId,debt.amountCents)},
+                {op->editFundOperation(op)},
+                {debt->settleFundDebt(debt)},
                 {fundDialog=activeFund;showFundDialog=true},
                 {archived->activeFund?.let{fund->fundsModel.setFundArchived(fund.id,archived){error->if(error!=null)fundNotice=error}}},
                 {pendingFundDelete=activeFund},
-                {section="Fundos";activeFundId=null})
+                {section="GrupoFundos";activeFundId=null})
             "Contas" -> AccountsPage(Modifier.padding(pad), accounts, transactions, activeAccount?.id, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()}, {pendingAccountEdit=null;dialog="conta"}, {pendingAccountEdit=it;dialog="editar-conta"}, {bankDialogAccount=it})
             "Orçamentos" -> BudgetsPage(Modifier.padding(pad), budgets, closedKeys, accountTx, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, budgetSort, showClosedBudgets, showArchivedBudgets, {showClosedBudgets=it}, {pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}, {budget->addMovement(budget.id)}, {budget->activeBudgetId=budget.id;section="DetalheOrçamento"}, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)})
             "DetalheOrçamento" -> BudgetDetailPage(Modifier.padding(pad), activeBudget, activeBudget?.let{(it.id to selectedBudgetMonth) in closedKeys}?:false, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, accountTx, accounts, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, {addMovement(activeBudget?.id)}, {pendingDelete=it}, {editMovement(it)}, {budget,monthStart,amount->pendingBudgetLimit=BudgetLimitTarget(budget.id,monthStart,amount);dialog="budget-limit"}, {budget->pendingBudgetEdit=budget;dialog="editar-orçamento"}, {budget->archiveFromMonth=selectedBudgetMonth;pendingBudgetArchive=budget}, {budget->model.unarchiveBudget(budget.id)}, budgetKeywords.filter{it.budgetId==activeBudget?.id}, {text->activeBudget?.let{model.addBudgetKeyword(it.id,text)}}, {keyword->model.removeBudgetKeyword(keyword.id)})
@@ -974,9 +1009,27 @@ class MainActivity : ComponentActivity() {
         )
     }
     fundDraft?.let{draft->
-        FundOperationDialog(draft,funds,fundLedger,{op,done->fundsModel.saveOperation(op,done)},{id,done->fundsModel.deleteOperation(id,done)},{fundDraft=null})
+        val draftGroupId=draft.groupId?:funds.firstOrNull{it.id==(draft.fromFundId?:draft.toFundId)}?.groupId
+        FundOperationDialog(draft,funds.filter{it.groupId==draftGroupId},fundLedger,{op,done->fundsModel.saveOperation(op,done)},{id,done->fundsModel.deleteOperation(id,done)},{fundDraft=null})
     }
-    if(showFundDialog) FundDialog(fundDialog,{name,note,done->fundsModel.saveFund(fundDialog?.id,name,note,done)},{showFundDialog=false;fundDialog=null})
+    if(showFundDialog) FundDialog(fundDialog,{name,type,note,done->
+        val gid=fundDialog?.groupId?:activeGroupId
+        if(gid==null) done("Abre primeiro um grupo.") else fundsModel.saveFund(fundDialog?.id,gid,name,type,note,done)
+    },{showFundDialog=false;fundDialog=null})
+    if(showGroupDialog) FundGroupDialog(groupDialog,{name,description,done->fundsModel.saveGroup(groupDialog?.id,name,description,done)},{showGroupDialog=false;groupDialog=null})
+    pendingFundOpDelete?.let{op->
+        val isDebt=op.kind==FundKind.EMPRESTIMO
+        AlertDialog(
+            onDismissRequest={pendingFundOpDelete=null},
+            title={Text(if(isDebt)"Eliminar dívida?" else "Eliminar ${FundKind.label(op.kind).lowercase()}?",color=Ink,fontWeight=FontWeight.Bold)},
+            text={Text("${formatCents(op.amountCents)} de ${SimpleDateFormat("dd/MM/yyyy",Locale("pt","PT")).format(Date(op.date))}. O registo fica no histórico como eliminado.",color=Muted)},
+            confirmButton={TextButton(onClick={
+                pendingFundOpDelete=null
+                fundsModel.deleteOperation(op.id){error->if(error!=null)fundNotice=error}
+            }){Text("Eliminar",color=Coral)}},
+            dismissButton={TextButton(onClick={pendingFundOpDelete=null}){Text("Cancelar",color=Green)}}
+        )
+    }
     pendingFundDelete?.let{fund->
         AlertDialog(
             onDismissRequest={pendingFundDelete=null},
@@ -984,13 +1037,16 @@ class MainActivity : ComponentActivity() {
             text={Text("O fundo ‘${fund.name}’ não tem operações e será removido.",color=Muted)},
             confirmButton={TextButton(onClick={
                 pendingFundDelete=null
-                fundsModel.deleteFund(fund.id){error->if(error!=null)fundNotice=error else {section="Fundos";activeFundId=null}}
+                fundsModel.deleteFund(fund.id){error->if(error!=null)fundNotice=error else {section="GrupoFundos";activeFundId=null}}
             }){Text("Eliminar",color=Coral)}},
             dismissButton={TextButton(onClick={pendingFundDelete=null}){Text("Cancelar",color=Green)}}
         )
     }
     pendingDebtMateImport?.let{data->
-        DebtMateImportDialog(data,funds,{balances,done->fundsModel.importDebtMate(data,balances){error->done(error);if(error==null){fundNotice="Importação do grupo ${data.groupName} concluída.";section="Fundos";activeFundId=null}}},{pendingDebtMateImport=null})
+        DebtMateImportDialog(data,funds,{balances,done->fundsModel.importDebtMate(data,balances){groupId,error->
+            done(error)
+            if(error==null){fundNotice="Importação do grupo ${data.groupName} concluída.";activeFundId=null;groupTab=0;if(groupId!=null){activeGroupId=groupId;section="GrupoFundos"} else section="Fundos"}
+        }},{pendingDebtMateImport=null})
     }
     fundNotice?.let{message->
         AlertDialog(onDismissRequest={fundNotice=null},title={Text("Fundos",color=Ink,fontWeight=FontWeight.Bold)},text={Text(message,color=Muted)},confirmButton={TextButton(onClick={fundNotice=null}){Text("OK",color=Green)}})
