@@ -742,6 +742,26 @@ class MainActivity : ComponentActivity() {
     }
     fun settleFundDebt(debt:FundDebt){fundDraft=FundOperationDraft(null,debt.debtorId,debt.creditorId,debt.amountCents,activeGroupId,lockFunds=true)}
     fun editFundOperation(op:FundOperation){fundDraft=FundOperationDraft(op,op.fromFundId,op.toFundId,groupId=activeGroupId)}
+    var mirrorState by remember { mutableStateOf(mirrorStatus(context)) }
+    var showMirrorDialog by remember { mutableStateOf(false) }
+    var mirrorSyncing by remember { mutableStateOf(false) }
+    suspend fun runMirrorSync(force:Boolean):String?{
+        val link=loadMirrorLink(context)?:return "Liga primeiro o espelho."
+        if(!force&&fundGroups.isEmpty()&&funds.isEmpty()&&budgets.isEmpty()) return null
+        mirrorSyncing=true
+        val error=try{
+            val snapshot=withContext(Dispatchers.Default){buildMirrorSnapshot(fundGroups,funds,fundOperations,fundAudit,budgets,budgetPeriods,budgetClosures,accountTx)}
+            withContext(Dispatchers.IO){uploadMirrorSnapshot(context,link,snapshot,force)}
+        } finally { mirrorSyncing=false }
+        mirrorState=mirrorStatus(context)
+        return error
+    }
+    // Atualiza o espelho alguns segundos depois de cada alteração (fundos ou orçamentos).
+    LaunchedEffect(fundGroups,funds,fundOperations,fundAudit,budgets,budgetPeriods,budgetClosures,accountTx,mirrorState.linked){
+        if(!mirrorState.linked) return@LaunchedEffect
+        kotlinx.coroutines.delay(4000)
+        runMirrorSync(false)
+    }
     androidx.activity.compose.BackHandler(enabled=section=="DetalheFundo"||section=="GrupoFundos"){
         if(section=="DetalheFundo"){section="GrupoFundos";activeFundId=null} else {section="Fundos";activeGroupId=null}
     }
@@ -922,7 +942,7 @@ class MainActivity : ComponentActivity() {
     } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="GrupoFundos"&&activeGroup?.archived==false)||(section=="DetalheFundo"&&activeFund?.archived==false&&activeGroup?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->{groupDialog=null;showGroupDialog=true};"GrupoFundos"->newFundEnvio(null,null);"DetalheFundo"->newFundEnvio(activeFund,null);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
         when(section) {
             "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name)
-            "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()})
+            "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()}, mirrorState, mirrorSyncing, {showMirrorDialog=true})
             "GrupoFundos" -> FundGroupPage(Modifier.padding(pad), activeGroup, funds, fundOperations, fundAudit, fundLedger, groupTab, {groupTab=it}, groupSimplified, {groupSimplified=it}, fundHistory, {fundHistory=it},
                 {fund->activeFundId=fund.id;section="DetalheFundo"}, {fund->fundDialog=fund;showFundDialog=true}, {fundDialog=null;showFundDialog=true},
                 {newFundEnvio(null,null)}, {op->editFundOperation(op)}, {op->pendingFundOpDelete=op}, {debt->settleFundDebt(debt)},
@@ -1034,6 +1054,18 @@ class MainActivity : ComponentActivity() {
             if(error==null){fundNotice="Importação do grupo ${data.groupName} concluída.";activeFundId=null;groupTab=0;if(groupId!=null){activeGroupId=groupId;section="GrupoFundos"} else section="Fundos"}
         }},{pendingDebtMateImport=null})
     }
+    if(showMirrorDialog) MirrorDialog(mirrorState,mirrorSyncing,
+        {code,done->
+            val link=parseMirrorCode(code)
+            if(link==null) done("Código inválido. Copia o código completo do DebtMate (começa por https://).")
+            else {
+                saveMirrorLink(context,link); mirrorState=mirrorStatus(context)
+                coroutineScope.launch{ val error=runMirrorSync(true); done(error?.let{"Ligado, mas a primeira atualização falhou: $it"}) }
+            }
+        },
+        {coroutineScope.launch{runMirrorSync(true)}},
+        {clearMirrorLink(context);mirrorState=mirrorStatus(context)},
+        {showMirrorDialog=false})
     fundNotice?.let{message->
         AlertDialog(onDismissRequest={fundNotice=null},title={Text("Fundos",color=Ink,fontWeight=FontWeight.Bold)},text={Text(message,color=Muted)},confirmButton={TextButton(onClick={fundNotice=null}){Text("OK",color=Green)}})
     }

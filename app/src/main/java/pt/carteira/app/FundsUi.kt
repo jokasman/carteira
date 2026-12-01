@@ -86,7 +86,8 @@ private fun groupTotals(groupFunds: List<Fund>, ledger: FundLedger): Pair<Long, 
 
 @Composable internal fun FundGroupsPage(
     modifier: Modifier, groups: List<FundGroup>, funds: List<Fund>, ledger: FundLedger, showInactive: Boolean, onShowInactiveChange: (Boolean) -> Unit,
-    openGroup: (FundGroup) -> Unit, addGroup: () -> Unit, importDebtMate: () -> Unit
+    openGroup: (FundGroup) -> Unit, addGroup: () -> Unit, importDebtMate: () -> Unit,
+    mirror: MirrorStatus, mirrorSyncing: Boolean, openMirror: () -> Unit
 ) {
     val visible = groups.filter { it.archived == showInactive }
     val activeFunds = funds.filter { fund -> groups.any { it.id == fund.groupId && !it.archived } }
@@ -134,6 +135,28 @@ private fun groupTotals(groupFunds: List<Fund>, ledger: FundLedger): Pair<Long, 
                     if (toReceive > 0) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.TrendingUp, null, tint = Green, modifier = Modifier.size(16.dp)); Text(" " + formatCents(toReceive), color = Green, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
                     if (toPay == 0L && toReceive == 0L) Text("Equilibrado", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp).clickable(onClick = openMirror).background(Color.White, RoundedCornerShape(17.dp)).padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(if (mirror.linked) Icons.Default.CloudDone else Icons.Default.CloudOff, null, tint = if (mirror.linked && mirror.lastError == null) Green else Muted)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Espelho no DebtMate", color = Ink, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        when {
+                            !mirror.linked -> "Partilha os fundos e os orçamentos em modo de consulta."
+                            mirrorSyncing -> "A atualizar…"
+                            mirror.lastError != null -> mirror.lastError
+                            mirror.lastSync != null -> "Atualizado em ${fundDateTime(mirror.lastSync)}"
+                            else -> "Ligado; à espera da primeira atualização."
+                        },
+                        color = if (mirror.linked && mirror.lastError != null) Coral else Muted, style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted)
             }
         }
         item {
@@ -652,5 +675,53 @@ private fun searchKey(value: String) =
             }) { Text(if (importing) "A importar…" else "Importar", color = Green, fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = close, enabled = !importing) { Text("Cancelar", color = Muted) } }
+    )
+}
+
+@Composable internal fun MirrorDialog(
+    status: MirrorStatus, syncing: Boolean, connect: (String, (String?) -> Unit) -> Unit, syncNow: () -> Unit, disconnect: () -> Unit, close: () -> Unit
+) {
+    var code by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var confirmDisconnect by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) close() },
+        title = { Text("Espelho no DebtMate", color = Ink, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("O DebtMate mostra, só em consulta, os teus fundos (saldos, envios e histórico de alterações) e o resumo dos orçamentos de cada mês, sem os movimentos. Só os emails que convidares no DebtMate conseguem ver.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (!status.linked) {
+                    Text("No DebtMate, abre Carteira → Partilha → Gerar código de ligação e cola aqui o código.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(code, { code = it }, label = { Text("Código de ligação") }, placeholder = { Text("https://…#…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                } else {
+                    Text(
+                        when {
+                            syncing -> "A atualizar…"
+                            status.lastSync != null -> "Última atualização: ${fundDateTime(status.lastSync)}"
+                            else -> "Ainda sem atualizações."
+                        }, color = Ink, fontWeight = FontWeight.SemiBold
+                    )
+                    status.lastError?.let { Text(it, color = Coral, style = MaterialTheme.typography.bodySmall) }
+                    Text("A app atualiza o espelho automaticamente sempre que algo muda, enquanto está aberta.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = syncNow, enabled = !syncing, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Sync, null, tint = Green); Spacer(Modifier.width(6.dp)); Text("Atualizar agora", color = Green) }
+                    if (!confirmDisconnect) TextButton(onClick = { confirmDisconnect = true }) { Text("Desligar desta app", color = Coral) }
+                    else Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Desligar? O DebtMate mantém a última cópia.", color = Coral, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { confirmDisconnect = false }) { Text("Não", color = Muted) }
+                        TextButton(onClick = { disconnect(); close() }) { Text("Sim", color = Coral, fontWeight = FontWeight.Bold) }
+                    }
+                }
+                if (error.isNotBlank()) Text(error, color = Coral, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            if (!status.linked) TextButton(enabled = !busy, onClick = {
+                busy = true; error = ""
+                connect(code) { result -> busy = false; if (result == null) close() else error = result }
+            }) { Text(if (busy) "A ligar…" else "Ligar", color = Green, fontWeight = FontWeight.Bold) }
+            else TextButton(onClick = close) { Text("Fechar", color = Green, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { if (!status.linked) TextButton(onClick = close, enabled = !busy) { Text("Cancelar", color = Muted) } }
     )
 }

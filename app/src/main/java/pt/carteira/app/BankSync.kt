@@ -37,14 +37,14 @@ private fun tokenKey(): javax.crypto.SecretKey {
     return generator.generateKey()
 }
 
-private fun encryptToken(token: String): String {
+internal fun encryptToken(token: String): String {
     val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply { init(javax.crypto.Cipher.ENCRYPT_MODE, tokenKey()) }
     val data = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
     val enc = Base64.getEncoder()
     return enc.encodeToString(cipher.iv) + ":" + enc.encodeToString(data)
 }
 
-private fun decryptToken(value: String): String? = runCatching {
+internal fun decryptToken(value: String): String? = runCatching {
     val (iv, data) = value.split(":").let { it[0] to it[1] }
     val dec = Base64.getDecoder()
     val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {

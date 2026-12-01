@@ -26,6 +26,10 @@ No separador **Fundos** os fundos estão organizados em grupos, como no DebtMate
 
 Um fundo só pode ser arquivado com saldo 0,00 € e só pode ser eliminado se não tiver envios. Os registos usam identificadores UUID, data de alteração e marcação de eliminado, para mais tarde poderem ser espelhados no DebtMate.
 
+### Espelho no DebtMate (só consulta)
+
+No DebtMate, em **Carteira → Partilha**, gera um código de ligação e escolhe os emails convidados. Na Carteira, em **Fundos → Espelho no DebtMate**, cola o código. A partir daí a app envia automaticamente, alguns segundos depois de cada alteração, uma cópia dos grupos, fundos, envios e histórico de alterações e o resumo dos orçamentos por mês (limite, gasto, fechado; sem movimentos). Os convidados entram no DebtMate com a conta Google desse email e veem tudo em modo de consulta. A chave fica cifrada com o Android Keystore; gerar um código novo ou revogar no DebtMate desliga a app anterior. Os grupos, dívidas e pagamentos antigos do DebtMate não são alterados.
+
 ### Importar do DebtMate
 
 No DebtMate, abre o grupo, menu ⋮ → **Exportar para a Carteira** e guarda o ficheiro JSON. Na Carteira, em **Fundos → DebtMate**, escolhe esse ficheiro. Cada entidade passa a ser um fundo; cada dívida "X deve a Y" passa a envio de Y para X e cada pagamento "X pagou a Y" a envio de X para Y, pelo que os saldos ficam iguais aos do DebtMate. O histórico do DebtMate também é importado. Importar novamente o mesmo ficheiro não duplica registos.

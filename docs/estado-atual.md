@@ -45,7 +45,7 @@ Atualizado em 8 de novembro de 2026.
 - Separador **Fundos** com grupos (como o DebtMate). Desde a 1.12.0 só existem **envios** entre fundos do mesmo grupo: quem recebe fica a dever a quem enviou. Não há valor real, entradas nem saídas; saldo = a receber − a pagar, pode ser negativo. Pedido explícito do utilizador.
 - Migração 14→15: dívidas (`EMPRESTIMO`) e pagamentos (`LIQUIDACAO`) passaram a `ENVIO` na mesma direção; entradas e saídas antigas ficaram marcadas como eliminadas; no histórico, as dívidas trocaram os nomes para quem enviou → quem recebeu.
 - Lógica em `Funds.kt`, base de dados em `FinanceDb.kt` (tabelas `fund_groups`, `funds`, `fund_operations`, `fund_audit`), ecrãs em `FundsUi.kt`, ações em `FundsModel.kt`, importação do DebtMate em `FundsImport.kt` (o DebtMate exporta grupo, entidades, dívidas, pagamentos e histórico).
-- Próximo passo combinado: espelhar os fundos no DebtMate para outras pessoas consultarem (Carteira é a fonte; edição por terceiros ainda por decidir).
+- Espelho no DebtMate (1.13.0): `MirrorSync.kt` envia um snapshot (`format: carteira-mirror`, versão 1) para `POST /api/mirror/snapshot` do backend DebtMate com a chave gerada em DebtMate → Carteira → Partilha. O DebtMate guarda-o em coleções próprias (`carteira_mirrors`, `carteira_snapshots`) e mostra-o só em consulta aos emails convidados (`/carteira`). Os orçamentos são calculados com as transações da conta em vigor, como no ecrã Orçamentos.
 
 ## Decisões e verificação
 
