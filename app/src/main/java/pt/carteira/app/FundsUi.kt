@@ -447,16 +447,26 @@ internal data class FundOperationDraft(
     val groupId: String?, val lockFunds: Boolean = false
 )
 
+private fun searchKey(value: String) =
+    java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase(Locale("pt", "PT")).trim()
+
+/** Seletor de fundo com pesquisa: escrever filtra a lista (sem distinguir maiúsculas nem acentos). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun FundSelector(label: String, funds: List<Fund>, selectedId: String?, enabled: Boolean = true, onSelect: (String) -> Unit) {
+    val selectedName = funds.firstOrNull { it.id == selectedId }?.name.orEmpty()
+    var query by remember(label, selectedId) { mutableStateOf(selectedName) }
     var expanded by remember(label) { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (enabled) expanded = !expanded }) {
+    val filtered = if (query == selectedName) funds else funds.filter { searchKey(it.name).contains(searchKey(query)) }
+    ExposedDropdownMenuBox(expanded = expanded && enabled, onExpandedChange = { if (enabled) expanded = it }) {
         OutlinedTextField(
-            funds.firstOrNull { it.id == selectedId }?.name ?: "Selecionar fundo", {}, readOnly = true, enabled = enabled, label = { Text(label) },
-            modifier = Modifier.menuAnchor().fillMaxWidth(), trailingIcon = { if (enabled) ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
+            value = query, onValueChange = { query = it; expanded = true }, enabled = enabled, singleLine = true,
+            label = { Text(label) }, placeholder = { Text("Escreve para procurar") },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, enabled).fillMaxWidth(),
+            trailingIcon = { if (enabled) ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            funds.forEach { fund -> DropdownMenuItem(text = { Text(fund.name) }, onClick = { onSelect(fund.id); expanded = false }) }
+        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false; query = selectedName }) {
+            if (filtered.isEmpty()) DropdownMenuItem(text = { Text("Sem resultados", color = Muted) }, onClick = {}, enabled = false)
+            filtered.forEach { fund -> DropdownMenuItem(text = { Text(fund.name) }, onClick = { query = fund.name; expanded = false; onSelect(fund.id) }) }
         }
     }
 }
