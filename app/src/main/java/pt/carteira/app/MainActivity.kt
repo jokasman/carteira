@@ -307,16 +307,16 @@ class FinanceModel(private val dao: FinanceDao) : ViewModel() {
         val digest=java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
         return digest.joinToString(""){byte->"%02x".format(byte.toInt() and 0xff)}
     }
-    fun addBudget(name:String, amount:Double) = viewModelScope.launch {
+    fun addBudget(name:String, amount:Double, type:String=BudgetType.VARIAVEL) = viewModelScope.launch {
         if(name.isNotBlank() && amount.isFinite() && amount>=0.01) {
             val rounded=BigDecimal.valueOf(amount).setScale(2,RoundingMode.HALF_UP).toDouble()
-            val id=dao.addBudget(Budget(name=name.trim(),limitAmount=rounded))
+            val id=dao.addBudget(Budget(name=name.trim(),limitAmount=rounded,type=BudgetType.normalize(type)))
             dao.saveBudgetPeriod(BudgetPeriod(id,currentMonthStart(),rounded))
         }
     }
     fun updateBudgetName(value:Budget) = viewModelScope.launch {
         if(value.id>0 && value.name.isNotBlank() && dao.budgetById(value.id)!=null) {
-            dao.updateBudget(value.copy(name=value.name.trim()))
+            dao.updateBudget(value.copy(name=value.name.trim(),type=BudgetType.normalize(value.type)))
         }
     }
     fun archiveBudget(budgetId:Long,fromMonth:Long=currentMonthStart()) = viewModelScope.launch {
@@ -691,6 +691,7 @@ class MainActivity : ComponentActivity() {
     var budgetSort by remember { mutableStateOf("Maior gasto") }
     var showClosedBudgets by remember { mutableStateOf(false) }
     var showArchivedBudgets by remember { mutableStateOf(false) }
+    var budgetTypeFilter by remember { mutableStateOf<String?>(null) }
     var budgetMenuExpanded by remember { mutableStateOf(false) }
     var budgetReportBusy by remember { mutableStateOf(false) }
     var pendingCsvImport by remember { mutableStateOf<ParsedBankCsv?>(null) }
@@ -869,7 +870,7 @@ class MainActivity : ComponentActivity() {
     fun shareBudgetsReport(){
         if(budgetReportBusy) return
         val month=selectedBudgetMonth
-        val rows=visibleSortedBudgets(budgets,closedKeys,accountTx,budgetPeriods,month,budgetSort,showClosedBudgets,showArchivedBudgets).map{b->
+        val rows=visibleSortedBudgets(budgets,closedKeys,accountTx,budgetPeriods,month,budgetSort,showClosedBudgets,showArchivedBudgets,budgetTypeFilter).map{b->
             BudgetReportRow(b.name,budgetLimitFor(b,budgetPeriods,month),budgetSpent(b,accountTx,month),(b.id to month) in closedKeys,!budgetVisibleInMonth(b,month))
         }
         val filterSummary=listOf(
@@ -905,7 +906,7 @@ class MainActivity : ComponentActivity() {
                 }
                 TextButton(onClick={budgetMenuExpanded=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){
                     Icon(Icons.Default.Sort,null,tint=Green);Spacer(Modifier.width(4.dp))
-                    Text(budgetSort+if(showClosedBudgets||showArchivedBudgets)" · filtros" else "",color=Green)
+                    Text(budgetSort+if(showClosedBudgets||showArchivedBudgets||budgetTypeFilter!=null)" · filtros" else "",color=Green)
                 }
                 DropdownMenu(expanded=budgetMenuExpanded,onDismissRequest={budgetMenuExpanded=false}){
                     Text("Ordenar",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
@@ -916,6 +917,11 @@ class MainActivity : ComponentActivity() {
                     Text("Filtros",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
                     DropdownMenuItem(text={Text("Mostrar fechados")},leadingIcon={Checkbox(showClosedBudgets,null)},onClick={showClosedBudgets=!showClosedBudgets})
                     DropdownMenuItem(text={Text("Mostrar arquivados")},leadingIcon={Checkbox(showArchivedBudgets,null)},onClick={showArchivedBudgets=!showArchivedBudgets})
+                    HorizontalDivider()
+                    Text("Tipo",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
+                    (listOf<String?>(null)+BudgetType.all).forEach{type->
+                        DropdownMenuItem(text={Text(type?.let{BudgetType.label(it)}?:"Todos os tipos",fontWeight=if(type==budgetTypeFilter)FontWeight.Bold else FontWeight.Normal,color=if(type==budgetTypeFilter)Green else Ink)},onClick={budgetTypeFilter=type;budgetMenuExpanded=false})
+                    }
                     HorizontalDivider()
                     DropdownMenuItem(text={Text("Partilhar relatório PDF")},leadingIcon={Icon(Icons.Default.PictureAsPdf,null,tint=Green)},onClick={budgetMenuExpanded=false;shareBudgetsReport()})
                 }
@@ -961,7 +967,7 @@ class MainActivity : ComponentActivity() {
                 {pendingFundDelete=activeFund},
                 {section="GrupoFundos";activeFundId=null})
             "Contas" -> AccountsPage(Modifier.padding(pad), accounts, transactions, activeAccount?.id, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()}, {pendingAccountEdit=null;dialog="conta"}, {pendingAccountEdit=it;dialog="editar-conta"}, {bankDialogAccount=it})
-            "Orçamentos" -> BudgetsPage(Modifier.padding(pad), budgets, closedKeys, accountTx, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, budgetSort, showClosedBudgets, showArchivedBudgets, {showClosedBudgets=it}, {pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}, {budget->addMovement(budget.id)}, {budget->activeBudgetId=budget.id;section="DetalheOrçamento"}, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)})
+            "Orçamentos" -> BudgetsPage(Modifier.padding(pad), budgets, closedKeys, accountTx, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, budgetSort, showClosedBudgets, showArchivedBudgets, {showClosedBudgets=it}, {pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}, {budget->addMovement(budget.id)}, {budget->activeBudgetId=budget.id;section="DetalheOrçamento"}, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, budgetTypeFilter)
             "DetalheOrçamento" -> BudgetDetailPage(Modifier.padding(pad), activeBudget, activeBudget?.let{(it.id to selectedBudgetMonth) in closedKeys}?:false, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, accountTx, accounts, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, {addMovement(activeBudget?.id)}, {pendingDelete=it}, {editMovement(it)}, {budget,monthStart,amount->pendingBudgetLimit=BudgetLimitTarget(budget.id,monthStart,amount);dialog="budget-limit"}, {budget->pendingBudgetEdit=budget;dialog="editar-orçamento"}, {budget->archiveFromMonth=selectedBudgetMonth;pendingBudgetArchive=budget}, {budget->model.unarchiveBudget(budget.id)}, budgetKeywords.filter{it.budgetId==activeBudget?.id}, {text->activeBudget?.let{model.addBudgetKeyword(it.id,text)}}, {keyword->model.removeBudgetKeyword(keyword.id)})
         }
     }
@@ -977,8 +983,8 @@ class MainActivity : ComponentActivity() {
         "atribuir-orçamento" -> pendingBudgetAssignment?.let{transaction->BudgetAssignmentDialog(transaction,budgets,closedKeys,{value,budgetId,remember->model.assignBudget(value,budgetId,remember);pendingBudgetAssignment=null;dialog=""},{pendingBudgetAssignment=null;dialog=""})}
         "conta" -> AccountDialog(null,0.0, {value->model.saveAccount(value);dialog=""}, {dialog=""}, {})
         "editar-conta" -> AccountDialog(pendingAccountEdit, pendingAccountEdit?.let{accountBalance(it,transactions)}?:0.0, {value->model.saveAccount(value);pendingAccountEdit=null;dialog=""}, {pendingAccountEdit=null;dialog=""}, {account->adjustmentAccount=account;pendingAccountEdit=null;dialog="acerto-conta"})
-        "orçamento" -> BudgetDialog(null,500.0,{name,limit->model.addBudget(name,limit);dialog=""},{dialog=""})
-        "editar-orçamento" -> pendingBudgetEdit?.let{budget->BudgetDialog(budget,budgetLimitFor(budget,budgetPeriods,selectedBudgetMonth),{name,_->model.updateBudgetName(budget.copy(name=name));pendingBudgetEdit=null;dialog=""},{pendingBudgetEdit=null;dialog=""})}
+        "orçamento" -> BudgetDialog(null,500.0,{name,limit,type->model.addBudget(name,limit,type);dialog=""},{dialog=""})
+        "editar-orçamento" -> pendingBudgetEdit?.let{budget->BudgetDialog(budget,budgetLimitFor(budget,budgetPeriods,selectedBudgetMonth),{name,_,type->model.updateBudgetName(budget.copy(name=name,type=type));pendingBudgetEdit=null;dialog=""},{pendingBudgetEdit=null;dialog=""})}
         "acerto-conta" -> adjustmentAccount?.let{account->AdjustmentDialog(account,accountBalance(account,transactions),{amount,decrease,note,done->model.saveTransaction(FinanceTransaction(title="Acerto de saldo",amount=if(decrease)-amount else amount,kind="Ajuste",category="Acerto de saldo",accountId=account.id,note=note),false,false,done)},{adjustmentAccount=null;dialog=""})}
         "budget-limit" -> pendingBudgetLimit?.let{target->BudgetLimitDialog(target,{amount->model.setBudgetLimit(target.budgetId,target.monthStart,amount);pendingBudgetLimit=null;dialog=""},{pendingBudgetLimit=null;dialog=""})}
     }
@@ -1546,10 +1552,10 @@ class MainActivity : ComponentActivity() {
     modifier:Modifier,budgets:List<Budget>,closedKeys:Set<Pair<Long,Long>>,tx:List<FinanceTransaction>,budgetPeriods:List<BudgetPeriod>,
     selectedMonth:Long,onMonthChange:(Long)->Unit,sort:String,
     showClosed:Boolean,showArchived:Boolean,onShowClosedChange:(Boolean)->Unit,add:()->Unit,quickAdd:(Budget)->Unit,openBudget:(Budget)->Unit,
-    setClosed:(Budget,Boolean)->Unit
+    setClosed:(Budget,Boolean)->Unit,typeFilter:String?=null
 ){
     val allVisible=budgets.filter{budgetVisibleInMonth(it,selectedMonth)}
-    val sorted=visibleSortedBudgets(budgets,closedKeys,tx,budgetPeriods,selectedMonth,sort,showClosed,showArchived)
+    val sorted=visibleSortedBudgets(budgets,closedKeys,tx,budgetPeriods,selectedMonth,sort,showClosed,showArchived,typeFilter)
     val totalLimit=moneySum(allVisible.map{budgetLimitFor(it,budgetPeriods,selectedMonth)})
     val totalSpent=moneySum(allVisible.map{budgetSpent(it,tx,selectedMonth)})
     val totalRemaining=moneySum(listOf(totalLimit,-totalSpent))
@@ -1614,7 +1620,21 @@ class MainActivity : ComponentActivity() {
             }
         }
         Spacer(Modifier.height(6.dp));LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(5.dp)),color=if(ratio>1)Coral else Green,trackColor=Mint,strokeCap= androidx.compose.ui.graphics.StrokeCap.Round)
-        Text(if(showRemaining)"Gasto ${money(spent)}" else "Gasto ${money(spent)} · "+(if(spent>limit)"Ultrapassado ${money(spent-limit)}" else "Disponível ${money(limit-spent)}"),color=if(ratio>1)Coral else Muted,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=4.dp))
+        Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(if(showRemaining)"Gasto ${money(spent)}" else "Gasto ${money(spent)} · "+(if(spent>limit)"Ultrapassado ${money(spent-limit)}" else "Disponível ${money(limit-spent)}"),color=if(ratio>1)Coral else Muted,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
+            // Tipo e estado: Pagar (por pagar/pago), Débito (aguarda débito/fechar à mão), Variável (sem aviso).
+            val status=when{
+                archived->null
+                b.type==BudgetType.PAGAR->if(spent>0)"Pago" else "Por pagar"
+                b.type==BudgetType.DEBITO->if(closed)null else if(spent>0)null else "Aguarda débito"
+                else->null
+            }
+            Text(BudgetType.label(b.type)+(status?.let{" · $it"}?:""),color=if(status=="Por pagar")Coral else Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
+        }
+        if(b.type==BudgetType.DEBITO&&!closed&&!archived&&spent>0&&onCloseToggle!=null) TextButton(onClick=onCloseToggle,contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(28.dp)){
+            Icon(Icons.Default.Lock,null,tint=Green,modifier=Modifier.size(14.dp));Spacer(Modifier.width(4.dp))
+            Text("Débito feito · fechar",color=Green,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
+        }
     }
 }
 
@@ -1633,7 +1653,7 @@ class MainActivity : ComponentActivity() {
         MonthNavigator(selectedMonth,onMonthChange)
         Row(Modifier.fillMaxWidth().padding(top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
             Text("${records.size} registos",Modifier.weight(1f),color=Muted,style=MaterialTheme.typography.labelMedium)
-            TextButton(onClick={editName(budget)}){Icon(Icons.Default.Edit,null);Spacer(Modifier.width(4.dp));Text("Editar nome")}
+            TextButton(onClick={editName(budget)}){Icon(Icons.Default.Edit,null);Spacer(Modifier.width(4.dp));Text("Editar")}
             if(budget.archivedFromMonth==null) TextButton(onClick={archive(budget)}){Icon(Icons.Default.Archive,null);Spacer(Modifier.width(4.dp));Text("Arquivar",color=Coral)}
             else TextButton(onClick={unarchive(budget)}){Icon(Icons.Default.Unarchive,null,tint=Green);Spacer(Modifier.width(4.dp));Text("Desarquivar",color=Green)}
         }
@@ -1698,10 +1718,10 @@ private fun settlementIncomeCanBeRequested(income:FinanceTransaction,transaction
 
 private fun visibleSortedBudgets(
     budgets:List<Budget>,closedKeys:Set<Pair<Long,Long>>,tx:List<FinanceTransaction>,budgetPeriods:List<BudgetPeriod>,
-    selectedMonth:Long,sort:String,showClosed:Boolean,showArchived:Boolean
+    selectedMonth:Long,sort:String,showClosed:Boolean,showArchived:Boolean,typeFilter:String?=null
 ):List<Budget>{
-    val allVisible=budgets.filter{budgetVisibleInMonth(it,selectedMonth)}
-    val archivedInMonth=budgets.filter{!budgetVisibleInMonth(it,selectedMonth)}
+    val allVisible=budgets.filter{budgetVisibleInMonth(it,selectedMonth)&&(typeFilter==null||it.type==typeFilter)}
+    val archivedInMonth=budgets.filter{!budgetVisibleInMonth(it,selectedMonth)&&(typeFilter==null||it.type==typeFilter)}
     val visible=(if(showClosed)allVisible else allVisible.filter{(it.id to selectedMonth) !in closedKeys})+
         (if(showArchived)archivedInMonth else emptyList())
     return when(sort){
@@ -2235,17 +2255,21 @@ private data class BudgetLimitTarget(val budgetId:Long,val monthStart:Long,val c
     )
 }
 
-@Composable private fun BudgetDialog(initial:Budget?,initialLimit:Double,save:(String,Double)->Unit,close:()->Unit){
+@Composable private fun BudgetDialog(initial:Budget?,initialLimit:Double,save:(String,Double,String)->Unit,close:()->Unit){
     val budgetId=initial?.id?:0L
     var name by remember(budgetId){mutableStateOf(initial?.name.orEmpty())}
+    var type by remember(budgetId){mutableStateOf(initial?.type?:BudgetType.VARIAVEL)}
     var limit by remember(budgetId){mutableStateOf(initialLimit.toString())}
     var error by remember(budgetId){mutableStateOf("")}
     AlertDialog(
         onDismissRequest=close,
-        title={Text(if(initial==null)"Novo orçamento mensal" else "Editar nome do orçamento",color=Ink,fontWeight=FontWeight.Bold)},
+        title={Text(if(initial==null)"Novo orçamento mensal" else "Editar orçamento",color=Ink,fontWeight=FontWeight.Bold)},
         text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
             OutlinedTextField(name,{name=it},label={Text("Nome do orçamento")},singleLine=true,modifier=Modifier.fillMaxWidth())
             if(initial==null) OutlinedTextField(limit,{limit=it},label={Text("Limite mensal (€)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
+            Text("Tipo",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){BudgetType.all.forEach{option->FilterChip(selected=type==option,onClick={type=option},label={Text(BudgetType.label(option))})}}
+            Text(BudgetType.description(type),color=Muted,style=MaterialTheme.typography.bodySmall)
             if(error.isNotBlank()) Text(error,color=Coral,style=MaterialTheme.typography.bodySmall)
         }},
         confirmButton={TextButton(onClick={
@@ -2253,7 +2277,7 @@ private data class BudgetLimitTarget(val budgetId:Long,val monthStart:Long,val c
             when{
                 name.isBlank()->error="Indica o nome do orçamento."
                 parsed==null||!parsed.isFinite()||parsed<0.01->error="Indica um limite mensal válido, mínimo de 0,01 €."
-                else->{error="";save(name.trim(),parsed)}
+                else->{error="";save(name.trim(),parsed,type)}
             }
         }){Text("Guardar",color=Green,fontWeight=FontWeight.Bold)}},
         dismissButton={TextButton(onClick=close){Text("Cancelar",color=Muted)}}

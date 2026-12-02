@@ -101,7 +101,7 @@ internal fun buildMirrorSnapshot(
         }
     })
     root.put("budgets", JSONArray().apply {
-        budgets.forEach { put(JSONObject().put("id", it.id.toString()).put("name", it.name).put("archived_from", it.archivedFromMonth?.let(::monthKey) ?: JSONObject.NULL)) }
+        budgets.forEach { put(JSONObject().put("id", it.id.toString()).put("name", it.name).put("type", it.type).put("archived_from", it.archivedFromMonth?.let(::monthKey) ?: JSONObject.NULL)) }
     })
     val currentMonth = monthStartOf(now)
     val oldest = Calendar.getInstance().apply { timeInMillis = currentMonth; add(Calendar.MONTH, -(MAX_BUDGET_MONTHS - 1)) }.timeInMillis
