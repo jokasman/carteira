@@ -692,6 +692,7 @@ class MainActivity : ComponentActivity() {
     var showClosedBudgets by remember { mutableStateOf(false) }
     var showArchivedBudgets by remember { mutableStateOf(false) }
     var budgetTypeFilter by remember { mutableStateOf<String?>(null) }
+    var topMenuExpanded by remember { mutableStateOf(false) }
     var budgetMenuExpanded by remember { mutableStateOf(false) }
     var budgetReportBusy by remember { mutableStateOf(false) }
     var pendingCsvImport by remember { mutableStateOf<ParsedBankCsv?>(null) }
@@ -768,6 +769,7 @@ class MainActivity : ComponentActivity() {
         kotlinx.coroutines.delay(4000)
         runMirrorSync(false)
     }
+    androidx.activity.compose.BackHandler(enabled=section=="DetalheOrçamento"){section="Orçamentos"}
     androidx.activity.compose.BackHandler(enabled=section=="DetalheFundo"||section=="GrupoFundos"){
         if(section=="DetalheFundo"){section="GrupoFundos";activeFundId=null} else {section="Fundos";activeGroupId=null}
     }
@@ -893,66 +895,94 @@ class MainActivity : ComponentActivity() {
     val canAddBudgetMovement = activeBudget != null && selectedBudgetMonth == currentMonthStart() && budgetVisibleInMonth(activeBudget, selectedBudgetMonth) && (activeBudget.id to selectedBudgetMonth) !in closedKeys
     val pageTitle = when (section) { "DetalheOrçamento" -> activeBudget?.name ?: "Orçamento"; "GrupoFundos" -> activeGroup?.name ?: "Grupo"; "DetalheFundo" -> activeFund?.name ?: "Fundo"; else -> section }
     Scaffold(containerColor=Paper, topBar={
-        // Movimentos tem o seu próprio cabeçalho compacto (pesquisa + menu ⋮) dentro da página.
+        // Sem cabeçalho a repetir o nome do separador: só voltar + nome nos ecrãs de detalhe e o menu ⋮ com as ações.
         if(section=="Movimentos") Spacer(Modifier.fillMaxWidth().background(Paper).statusBarsPadding())
-        else Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(horizontal=22.dp, vertical=18.dp), verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(if(section in listOf("Movimentos","Orçamentos","DetalheOrçamento")&&activeAccount!=null)"CARTEIRA · ${activeAccount.name.uppercase()}" else "CARTEIRA", style=MaterialTheme.typography.labelMedium, color=Green, fontWeight=FontWeight.Bold, maxLines=1); Text(pageTitle, style=MaterialTheme.typography.headlineSmall, color=Ink, fontWeight=FontWeight.Bold) }
-            if(section=="Movimentos"){
-                TextButton(onClick={openCsvPicker()},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.FileOpen,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("CSV",color=Green)}
-                TextButton(onClick={openClassificationPicker()},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.AssignmentTurnedIn,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("Resposta",color=Green)}
-            } else if(section=="Orçamentos") Box {
-              Row(verticalAlignment=Alignment.CenterVertically){
-                IconButton(onClick={shareBudgetsReport()},enabled=!budgetReportBusy,modifier=Modifier.size(40.dp)){
-                    if(budgetReportBusy) CircularProgressIndicator(Modifier.size(18.dp),color=Green,strokeWidth=2.dp)
-                    else Icon(Icons.Default.PictureAsPdf,"Partilhar relatório PDF dos orçamentos",tint=Green)
+        else Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(start=6.dp,end=4.dp,top=4.dp,bottom=0.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+            val back:(()->Unit)?=when(section){
+                "DetalheOrçamento"->{{section="Orçamentos"}}
+                "GrupoFundos"->{{section="Fundos";activeGroupId=null}}
+                "DetalheFundo"->{{section="GrupoFundos";activeFundId=null}}
+                else->null
+            }
+            if(back!=null){
+                IconButton(onClick=back){Icon(Icons.Default.ArrowBack,"Voltar",tint=Green)}
+                Text(pageTitle,style=MaterialTheme.typography.titleLarge,color=Ink,fontWeight=FontWeight.Bold,maxLines=1,modifier=Modifier.weight(1f))
+            } else if(section=="Orçamentos") TextButton(onClick={topMenuExpanded=true},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=12.dp)){
+                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterStart){
+                    Text(budgetSort+(budgetTypeFilter?.let{" · ${BudgetType.label(it)}"}?:"")+if(showClosedBudgets||showArchivedBudgets)" · filtros" else "",color=Muted,style=MaterialTheme.typography.labelMedium)
                 }
-                TextButton(onClick={budgetMenuExpanded=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){
-                    Icon(Icons.Default.Sort,null,tint=Green);Spacer(Modifier.width(4.dp))
-                    Text(budgetSort+if(showClosedBudgets||showArchivedBudgets||budgetTypeFilter!=null)" · filtros" else "",color=Green)
-                }
-                DropdownMenu(expanded=budgetMenuExpanded,onDismissRequest={budgetMenuExpanded=false}){
-                    Text("Ordenar",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
-                    listOf("Maior gasto","Menor gasto","Maior limite","Menor limite","Maior percentagem","Menor percentagem","Nome A–Z","Nome Z–A").forEach{option->
-                        DropdownMenuItem(text={Text(option,fontWeight=if(option==budgetSort)FontWeight.Bold else FontWeight.Normal,color=if(option==budgetSort)Green else Ink)},onClick={budgetSort=option;budgetMenuExpanded=false})
-                    }
-                    HorizontalDivider()
-                    Text("Filtros",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
-                    DropdownMenuItem(text={Text("Mostrar fechados")},leadingIcon={Checkbox(showClosedBudgets,null)},onClick={showClosedBudgets=!showClosedBudgets})
-                    DropdownMenuItem(text={Text("Mostrar arquivados")},leadingIcon={Checkbox(showArchivedBudgets,null)},onClick={showArchivedBudgets=!showArchivedBudgets})
-                    HorizontalDivider()
-                    Text("Tipo",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
-                    (listOf<String?>(null)+BudgetType.all).forEach{type->
-                        DropdownMenuItem(text={Text(type?.let{BudgetType.label(it)}?:"Todos os tipos",fontWeight=if(type==budgetTypeFilter)FontWeight.Bold else FontWeight.Normal,color=if(type==budgetTypeFilter)Green else Ink)},onClick={budgetTypeFilter=type;budgetMenuExpanded=false})
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(text={Text("Partilhar relatório PDF")},leadingIcon={Icon(Icons.Default.PictureAsPdf,null,tint=Green)},onClick={budgetMenuExpanded=false;shareBudgetsReport()})
-                }
-              }
-            } else if(section=="Fundos") TextButton(onClick={groupDialog=null;showGroupDialog=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.Add,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("Grupo",color=Green)}
-            else if(section=="GrupoFundos") Row(verticalAlignment=Alignment.CenterVertically){
-                TextButton(onClick={section="Fundos";activeGroupId=null},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.ChevronLeft,null,tint=Green,modifier=Modifier.size(18.dp));Text("Grupos",color=Green)}
-                Box {
-                    IconButton(onClick={groupMenuExpanded=true}){Icon(Icons.Default.MoreVert,"Menu do grupo",tint=Green)}
-                    DropdownMenu(expanded=groupMenuExpanded,onDismissRequest={groupMenuExpanded=false}){
-                        DropdownMenuItem(text={Text("Editar grupo")},leadingIcon={Icon(Icons.Default.Edit,null)},onClick={groupMenuExpanded=false;groupDialog=activeGroup;showGroupDialog=true})
-                        DropdownMenuItem(text={Text("Adicionar fundo")},leadingIcon={Icon(Icons.Default.PersonAdd,null)},enabled=activeGroup?.archived==false,onClick={groupMenuExpanded=false;fundDialog=null;showFundDialog=true})
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text={Text(if(activeGroup?.archived==true)"Reativar grupo" else "Arquivar grupo")},
-                            leadingIcon={Icon(if(activeGroup?.archived==true)Icons.Default.Unarchive else Icons.Default.Archive,null)},
-                            onClick={groupMenuExpanded=false;activeGroup?.let{g->fundsModel.setGroupArchived(g.id,!g.archived){error->fundNotice=error?:if(g.archived)"Grupo reativado." else "Grupo arquivado."}}}
-                        )
+            } else Spacer(Modifier.weight(1f))
+            if(section=="Orçamentos"&&budgetReportBusy) CircularProgressIndicator(Modifier.size(18.dp),color=Green,strokeWidth=2.dp)
+            Box {
+                IconButton(onClick={topMenuExpanded=true}){Icon(Icons.Default.MoreVert,"Ações",tint=Green)}
+                DropdownMenu(expanded=topMenuExpanded,onDismissRequest={topMenuExpanded=false}){
+                    @Composable fun action(label:String,icon:androidx.compose.ui.graphics.vector.ImageVector,enabled:Boolean=true,color:Color=Ink,onClick:()->Unit)=
+                        DropdownMenuItem(text={Text(label,color=if(enabled)color else Muted)},leadingIcon={Icon(icon,null,tint=if(enabled)(if(color==Ink)Green else color) else Muted)},enabled=enabled,onClick={topMenuExpanded=false;onClick()})
+                    @Composable fun heading(label:String)=Text(label,color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
+                    when(section){
+                        "Orçamentos"->{
+                            action("Novo orçamento",Icons.Default.Add){pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}
+                            action("Partilhar relatório PDF",Icons.Default.PictureAsPdf,enabled=!budgetReportBusy){shareBudgetsReport()}
+                            HorizontalDivider();heading("Ordenar")
+                            listOf("Maior gasto","Menor gasto","Maior limite","Menor limite","Maior percentagem","Menor percentagem","Nome A–Z","Nome Z–A").forEach{option->
+                                DropdownMenuItem(text={Text(option,fontWeight=if(option==budgetSort)FontWeight.Bold else FontWeight.Normal,color=if(option==budgetSort)Green else Ink)},onClick={budgetSort=option;topMenuExpanded=false})
+                            }
+                            HorizontalDivider();heading("Filtros")
+                            DropdownMenuItem(text={Text("Mostrar fechados")},leadingIcon={Checkbox(showClosedBudgets,null)},onClick={showClosedBudgets=!showClosedBudgets})
+                            DropdownMenuItem(text={Text("Mostrar arquivados")},leadingIcon={Checkbox(showArchivedBudgets,null)},onClick={showArchivedBudgets=!showArchivedBudgets})
+                            HorizontalDivider();heading("Tipo")
+                            (listOf<String?>(null)+BudgetType.all).forEach{type->
+                                DropdownMenuItem(text={Text(type?.let{BudgetType.label(it)}?:"Todos os tipos",fontWeight=if(type==budgetTypeFilter)FontWeight.Bold else FontWeight.Normal,color=if(type==budgetTypeFilter)Green else Ink)},onClick={budgetTypeFilter=type;topMenuExpanded=false})
+                            }
+                        }
+                        "DetalheOrçamento"->activeBudget?.let{budget->
+                            val closed=(budget.id to selectedBudgetMonth) in closedKeys
+                            val archivedInMonth=budget.archivedFromMonth?.let{selectedBudgetMonth>=it}?:false
+                            action("Novo movimento",Icons.Default.Add,enabled=canAddBudgetMovement){addMovement(budget.id)}
+                            action("Editar orçamento",Icons.Default.Edit){pendingBudgetEdit=budget;dialog="editar-orçamento"}
+                            action("Alterar limite deste mês",Icons.Default.Tune){pendingBudgetLimit=BudgetLimitTarget(budget.id,selectedBudgetMonth,budgetLimitFor(budget,budgetPeriods,selectedBudgetMonth));dialog="budget-limit"}
+                            if(!archivedInMonth) action(if(closed)"Reabrir este mês" else "Fechar este mês",if(closed)Icons.Default.LockOpen else Icons.Default.Lock){model.setBudgetClosed(budget.id,selectedBudgetMonth,!closed)}
+                            HorizontalDivider()
+                            if(budget.archivedFromMonth==null) action("Arquivar",Icons.Default.Archive,color=Coral){archiveFromMonth=selectedBudgetMonth;pendingBudgetArchive=budget}
+                            else action("Desarquivar",Icons.Default.Unarchive){model.unarchiveBudget(budget.id)}
+                        }
+                        "Fundos"->{
+                            action("Novo grupo",Icons.Default.Add){groupDialog=null;showGroupDialog=true}
+                            action("Importar do DebtMate",Icons.Default.FileOpen){openDebtMatePicker()}
+                            action("Espelho no DebtMate",Icons.Default.CloudUpload){showMirrorDialog=true}
+                        }
+                        "GrupoFundos"->activeGroup?.let{group->
+                            action("Registar envio",Icons.Default.SwapHoriz,enabled=!group.archived){newFundEnvio(null,null)}
+                            action("Adicionar fundo",Icons.Default.PersonAdd,enabled=!group.archived){fundDialog=null;showFundDialog=true}
+                            action("Editar grupo",Icons.Default.Edit){groupDialog=group;showGroupDialog=true}
+                            HorizontalDivider()
+                            action(if(group.archived)"Reativar grupo" else "Arquivar grupo",if(group.archived)Icons.Default.Unarchive else Icons.Default.Archive,color=if(group.archived)Ink else Coral){
+                                fundsModel.setGroupArchived(group.id,!group.archived){error->fundNotice=error?:if(group.archived)"Grupo reativado." else "Grupo arquivado."}
+                            }
+                        }
+                        "DetalheFundo"->activeFund?.let{fund->
+                            val canAct=!fund.archived&&activeGroup?.archived!=true
+                            val hasHistory=fundOperations.any{it.fromFundId==fund.id||it.toFundId==fund.id}
+                            action("Enviar",Icons.Default.ArrowUpward,enabled=canAct){newFundEnvio(fund,null)}
+                            action("Receber",Icons.Default.ArrowDownward,enabled=canAct){newFundEnvio(null,fund)}
+                            action("Editar fundo",Icons.Default.Edit){fundDialog=fund;showFundDialog=true}
+                            HorizontalDivider()
+                            action(if(fund.archived)"Reativar fundo" else "Arquivar fundo",if(fund.archived)Icons.Default.Unarchive else Icons.Default.Archive,color=if(fund.archived)Ink else Coral){
+                                fundsModel.setFundArchived(fund.id,!fund.archived){error->if(error!=null)fundNotice=error}
+                            }
+                            if(!hasHistory) action("Eliminar fundo",Icons.Default.Delete,color=Coral){pendingFundDelete=fund}
+                        }
+                        "Contas"->action("Nova conta",Icons.Default.Add){pendingAccountEdit=null;dialog="conta"}
+                        else->{}
                     }
                 }
             }
-            else if(section=="DetalheFundo") TextButton(onClick={section="GrupoFundos";activeFundId=null},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.ChevronLeft,null,tint=Green,modifier=Modifier.size(18.dp));Text("Grupo",color=Green)}
-            else if(section!="DetalheOrçamento") IconButton(onClick={addMovement(if(section=="DetalheOrçamento")activeBudgetId else null)}) { Icon(Icons.Default.Add, "Novo movimento", tint=Green) }
         }
     }, bottomBar={ NavigationBar(containerColor=Color.White) {
         listOf("Movimentos" to Icons.Default.ReceiptLong, "Orçamentos" to Icons.Default.PieChart, "Fundos" to Icons.Default.Savings, "Contas" to Icons.Default.AccountBalanceWallet).forEach { (label, icon) ->
             NavigationBarItem(selected=section==label || (section=="DetalheOrçamento" && label=="Orçamentos") || (section in listOf("GrupoFundos","DetalheFundo") && label=="Fundos"), onClick={section=label;selectedMovementIds=emptySet();activeFundId=null;activeGroupId=null}, icon={Icon(icon,label)}, label={Text(label, style=MaterialTheme.typography.labelSmall.copy(fontSize=9.sp,lineHeight=10.sp),maxLines=1,softWrap=false,textAlign=TextAlign.Center)}, colors=NavigationBarItemDefaults.colors(selectedIconColor=Green,selectedTextColor=Green,indicatorColor=Mint))
         }
-    } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="GrupoFundos"&&activeGroup?.archived==false)||(section=="DetalheFundo"&&activeFund?.archived==false&&activeGroup?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->{groupDialog=null;showGroupDialog=true};"GrupoFundos"->newFundEnvio(null,null);"DetalheFundo"->newFundEnvio(activeFund,null);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
+    } }) { pad ->
         when(section) {
             "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name, {t,reviewed->model.setTransactionReviewed(t,reviewed)}, activeAccount, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()})
             "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()}, mirrorState, mirrorSyncing, {showMirrorDialog=true})
@@ -1298,6 +1328,7 @@ class MainActivity : ComponentActivity() {
             Box{
                 IconButton(onClick={menuExpanded=true}){Icon(Icons.Default.MoreVert,"Mais ações",tint=Green)}
                 DropdownMenu(expanded=menuExpanded,onDismissRequest={menuExpanded=false}){
+                    DropdownMenuItem(text={Text("Novo movimento")},leadingIcon={Icon(Icons.Default.Add,null,tint=Green)},onClick={menuExpanded=false;addMovement()})
                     DropdownMenuItem(text={Text("Importar CSV")},leadingIcon={Icon(Icons.Default.FileOpen,null,tint=Green)},onClick={menuExpanded=false;importCsv()})
                     DropdownMenuItem(text={Text("Importar resposta")},leadingIcon={Icon(Icons.Default.AssignmentTurnedIn,null,tint=Green)},onClick={menuExpanded=false;importClassificationResponse()})
                     DropdownMenuItem(text={Text("Partilhar no WhatsApp")},leadingIcon={Icon(Icons.Default.Share,null,tint=Green)},enabled=filtered.isNotEmpty(),onClick={
@@ -1387,11 +1418,7 @@ class MainActivity : ComponentActivity() {
     if(showDateFilter) DateFilterDialog(dateFrom,dateTo,{from,to->dateFrom=from;dateTo=to;showDateFilter=false},{dateFrom=null;dateTo=null;showDateFilter=false},{showDateFilter=false})
 }
 @Composable private fun AccountsPage(modifier:Modifier,accounts:List<Account>,tx:List<FinanceTransaction>,activeId:Long?,select:(Account)->Unit,add:()->Unit,edit:(Account)->Unit,bank:(Account)->Unit){
-    Column(modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState())){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Text("Contas e carteiras",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=Ink)
-            TextButton(onClick=add){Text("+ Adicionar")}
-        }
+    Column(modifier.fillMaxSize().padding(start=20.dp,end=20.dp,top=4.dp,bottom=20.dp).verticalScroll(rememberScrollState())){
         Text("Toca numa conta para a pôr em vigor. Movimentos e Orçamentos mostram apenas a conta em vigor.",color=Muted,style=MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(8.dp))
         accounts.forEach{account->AccountDetail(account,tx,account.id==activeId,{select(account)},{bank(account)}){edit(account)};Spacer(Modifier.height(10.dp))}
