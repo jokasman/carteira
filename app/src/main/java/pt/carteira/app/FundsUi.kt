@@ -381,6 +381,7 @@ private fun LazyListScope.historyTab(entries: List<FundAudit>, state: FundHistor
     val net = balance.netCents
     val history = operations.filter { it.kind == FundKind.ENVIO && (it.fromFundId == fund.id || it.toFundId == fund.id) }
     val counterparts = ledger.debts.filter { it.debtorId == fund.id || it.creditorId == fund.id }
+    val running = remember(fund.id, operations) { fundRunningBalances(fund.id, operations) }
     val canAct = !fund.archived && !groupArchived
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
@@ -431,7 +432,9 @@ private fun LazyListScope.historyTab(entries: List<FundAudit>, state: FundHistor
         if (history.isEmpty()) item { Text("Sem envios. Usa Enviar ou Receber para registar o primeiro.", color = Muted, modifier = Modifier.padding(vertical = 12.dp)) }
         else {
             item { Text("Toca num envio para o editar ou eliminar.", color = Muted, style = MaterialTheme.typography.labelSmall) }
-            items(history, key = { it.id }) { op -> FundOperationRow(op, fund.id, ::name) { editOperation(op) } }
+            items(history.sortedWith(compareByDescending<FundOperation> { it.date }.thenByDescending { it.createdAt }.thenByDescending { it.id }), key = { it.id }) { op ->
+                FundOperationRow(op, fund.id, ::name, running[op.id]) { editOperation(op) }
+            }
         }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
@@ -450,7 +453,7 @@ private fun LazyListScope.historyTab(entries: List<FundAudit>, state: FundHistor
     }
 }
 
-@Composable private fun FundOperationRow(op: FundOperation, fundId: String, name: (String?) -> String, onClick: () -> Unit) {
+@Composable private fun FundOperationRow(op: FundOperation, fundId: String, name: (String?) -> String, balanceAfter: Long?, onClick: () -> Unit) {
     val effect = fundBalanceEffect(op, fundId)
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).background(Color.White, RoundedCornerShape(15.dp)).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (effect >= 0) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null, tint = if (effect >= 0) Green else Coral, modifier = Modifier.size(22.dp))
@@ -458,7 +461,11 @@ private fun LazyListScope.historyTab(entries: List<FundAudit>, state: FundHistor
             Text(describeFundOperation(op, fundId, name), color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(listOfNotNull(fundDate(op.date), op.note.takeIf { it.isNotBlank() }).joinToString(" · "), color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
         }
-        Text(signedCents(effect), color = if (effect >= 0) Green else Coral, fontWeight = FontWeight.Bold)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(signedCents(effect), color = if (effect >= 0) Green else Coral, fontWeight = FontWeight.Bold)
+            // Saldo do fundo logo após este envio.
+            if (balanceAfter != null) Text("Saldo ${signedCents(balanceAfter)}", color = when { balanceAfter > 0 -> Green; balanceAfter < 0 -> Coral; else -> Muted }, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 

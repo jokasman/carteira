@@ -89,7 +89,7 @@ internal fun buildMirrorSnapshot(
     root.put("envios", JSONArray().apply {
         operations.filter { !it.deleted && it.kind == FundKind.ENVIO }.sortedBy { it.date }.forEach {
             put(JSONObject().put("id", it.id).put("from", it.fromFundId).put("to", it.toFundId).put("amount_cents", it.amountCents)
-                .put("date", it.date).put("note", it.note))
+                .put("date", it.date).put("created_at", it.createdAt).put("note", it.note))
         }
     })
     root.put("audit", JSONArray().apply {

@@ -229,6 +229,17 @@ fun describeFundOperation(op: FundOperation, perspectiveFundId: String?, fundNam
     else -> "${fundName(op.fromFundId)} enviou a ${fundName(op.toFundId)}"
 }
 
+/**
+ * Saldo do fundo logo a seguir a cada envio (id do envio -> saldo), por ordem cronológica:
+ * data, depois ordem de registo. Envios na mesma data contam pela ordem em que foram registados.
+ */
+fun fundRunningBalances(fundId: String, operations: List<FundOperation>): Map<String, Long> {
+    var balance = 0L
+    return operations.filter { !it.deleted && it.kind == FundKind.ENVIO && (it.fromFundId == fundId || it.toFundId == fundId) }
+        .sortedWith(compareBy<FundOperation> { it.date }.thenBy { it.createdAt }.thenBy { it.id })
+        .associate { op -> balance += fundBalanceEffect(op, fundId); op.id to balance }
+}
+
 /** Efeito de um envio no saldo de um fundo: quem envia fica a receber (+), quem recebe fica a dever (−). */
 fun fundBalanceEffect(op: FundOperation, fundId: String): Long = when {
     op.kind != FundKind.ENVIO -> 0L
