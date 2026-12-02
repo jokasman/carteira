@@ -85,7 +85,7 @@ private fun groupTotals(groupFunds: List<Fund>, ledger: FundLedger): Pair<Long, 
 // ---------------------------------------------------------------- Lista de grupos (Dashboard do DebtMate)
 
 @Composable internal fun FundGroupsPage(
-    modifier: Modifier, groups: List<FundGroup>, funds: List<Fund>, ledger: FundLedger, showInactive: Boolean, onShowInactiveChange: (Boolean) -> Unit,
+    modifier: Modifier, menu: @Composable () -> Unit, groups: List<FundGroup>, funds: List<Fund>, ledger: FundLedger, showInactive: Boolean, onShowInactiveChange: (Boolean) -> Unit,
     openGroup: (FundGroup) -> Unit, addGroup: () -> Unit, importDebtMate: () -> Unit,
     mirror: MirrorStatus, mirrorSyncing: Boolean, openMirror: () -> Unit
 ) {
@@ -93,8 +93,8 @@ private fun groupTotals(groupFunds: List<Fund>, ledger: FundLedger): Pair<Long, 
     val activeFunds = funds.filter { fund -> groups.any { it.id == fund.groupId && !it.archived } }
     val totalDebts = activeFunds.sumOf { ledger.balance(it.id).toPayCents }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Column(Modifier.fillMaxWidth().background(Ink, RoundedCornerShape(19.dp)).padding(14.dp)) {
+        item { Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f).background(Ink, RoundedCornerShape(19.dp)).padding(14.dp)) {
                 Text("DÍVIDAS POR SALDAR", color = Color.White.copy(.72f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                 Text(formatCents(totalDebts), color = if (totalDebts > 0) Color(0xFFFFC9BE) else Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -102,7 +102,8 @@ private fun groupTotals(groupFunds: List<Fund>, ledger: FundLedger): Pair<Long, 
                     DarkStat("Fundos", activeFunds.count { !it.archived }.toString(), Color.White, Modifier.weight(1f))
                 }
             }
-        }
+            menu()
+        } }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Os meus grupos", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Ink, fontWeight = FontWeight.Bold)

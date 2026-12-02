@@ -894,25 +894,8 @@ class MainActivity : ComponentActivity() {
     val activeBudget = budgets.firstOrNull { it.id == activeBudgetId }
     val canAddBudgetMovement = activeBudget != null && selectedBudgetMonth == currentMonthStart() && budgetVisibleInMonth(activeBudget, selectedBudgetMonth) && (activeBudget.id to selectedBudgetMonth) !in closedKeys
     val pageTitle = when (section) { "DetalheOrçamento" -> activeBudget?.name ?: "Orçamento"; "GrupoFundos" -> activeGroup?.name ?: "Grupo"; "DetalheFundo" -> activeFund?.name ?: "Fundo"; else -> section }
-    Scaffold(containerColor=Paper, topBar={
-        // Sem cabeçalho a repetir o nome do separador: só voltar + nome nos ecrãs de detalhe e o menu ⋮ com as ações.
-        if(section=="Movimentos") Spacer(Modifier.fillMaxWidth().background(Paper).statusBarsPadding())
-        else Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(start=6.dp,end=4.dp,top=4.dp,bottom=0.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-            val back:(()->Unit)?=when(section){
-                "DetalheOrçamento"->{{section="Orçamentos"}}
-                "GrupoFundos"->{{section="Fundos";activeGroupId=null}}
-                "DetalheFundo"->{{section="GrupoFundos";activeFundId=null}}
-                else->null
-            }
-            if(back!=null){
-                IconButton(onClick=back){Icon(Icons.Default.ArrowBack,"Voltar",tint=Green)}
-                Text(pageTitle,style=MaterialTheme.typography.titleLarge,color=Ink,fontWeight=FontWeight.Bold,maxLines=1,modifier=Modifier.weight(1f))
-            } else if(section=="Orçamentos") TextButton(onClick={topMenuExpanded=true},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=12.dp)){
-                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterStart){
-                    Text(budgetSort+(budgetTypeFilter?.let{" · ${BudgetType.label(it)}"}?:"")+if(showClosedBudgets||showArchivedBudgets)" · filtros" else "",color=Muted,style=MaterialTheme.typography.labelMedium)
-                }
-            } else Spacer(Modifier.weight(1f))
-            if(section=="Orçamentos"&&budgetReportBusy) CircularProgressIndicator(Modifier.size(18.dp),color=Green,strokeWidth=2.dp)
+    // Menu ⋮ com as ações do ecrã em vigor (no topo dos detalhes; na primeira linha de Orçamentos, Fundos e Contas).
+    val actionsMenu: @Composable () -> Unit = {
             Box {
                 IconButton(onClick={topMenuExpanded=true}){Icon(Icons.Default.MoreVert,"Ações",tint=Green)}
                 DropdownMenu(expanded=topMenuExpanded,onDismissRequest={topMenuExpanded=false}){
@@ -977,6 +960,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+    }
+    Scaffold(containerColor=Paper, topBar={
+        // Sem cabeçalho a repetir o nome do separador: só voltar + nome nos ecrãs de detalhe e o menu ⋮ com as ações.
+        if(section in listOf("Movimentos","Orçamentos","Fundos","Contas")) Spacer(Modifier.fillMaxWidth().background(Paper).statusBarsPadding())
+        else Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(start=6.dp,end=4.dp,top=4.dp,bottom=0.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+            val back:(()->Unit)?=when(section){
+                "DetalheOrçamento"->{{section="Orçamentos"}}
+                "GrupoFundos"->{{section="Fundos";activeGroupId=null}}
+                "DetalheFundo"->{{section="GrupoFundos";activeFundId=null}}
+                else->null
+            }
+            if(back!=null){
+                IconButton(onClick=back){Icon(Icons.Default.ArrowBack,"Voltar",tint=Green)}
+                Text(pageTitle,style=MaterialTheme.typography.titleLarge,color=Ink,fontWeight=FontWeight.Bold,maxLines=1,modifier=Modifier.weight(1f))
+            } else Spacer(Modifier.weight(1f))
+            actionsMenu()
         }
     }, bottomBar={ NavigationBar(containerColor=Color.White) {
         listOf("Movimentos" to Icons.Default.ReceiptLong, "Orçamentos" to Icons.Default.PieChart, "Fundos" to Icons.Default.Savings, "Contas" to Icons.Default.AccountBalanceWallet).forEach { (label, icon) ->
@@ -985,7 +984,7 @@ class MainActivity : ComponentActivity() {
     } }) { pad ->
         when(section) {
             "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name, {t,reviewed->model.setTransactionReviewed(t,reviewed)}, activeAccount, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()})
-            "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()}, mirrorState, mirrorSyncing, {showMirrorDialog=true})
+            "Fundos" -> FundGroupsPage(Modifier.padding(pad), menu=actionsMenu, fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()}, mirrorState, mirrorSyncing, {showMirrorDialog=true})
             "GrupoFundos" -> FundGroupPage(Modifier.padding(pad), activeGroup, funds, fundOperations, fundAudit, fundLedger, groupTab, {groupTab=it}, groupSimplified, {groupSimplified=it}, fundHistory, {fundHistory=it},
                 {fund->activeFundId=fund.id;section="DetalheFundo"}, {fund->fundDialog=fund;showFundDialog=true}, {fundDialog=null;showFundDialog=true},
                 {newFundEnvio(null,null)}, {op->editFundOperation(op)}, {op->pendingFundOpDelete=op}, {debt->settleFundDebt(debt)},
@@ -998,8 +997,8 @@ class MainActivity : ComponentActivity() {
                 {archived->activeFund?.let{fund->fundsModel.setFundArchived(fund.id,archived){error->if(error!=null)fundNotice=error}}},
                 {pendingFundDelete=activeFund},
                 {section="GrupoFundos";activeFundId=null})
-            "Contas" -> AccountsPage(Modifier.padding(pad), accounts, transactions, activeAccount?.id, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()}, {pendingAccountEdit=null;dialog="conta"}, {pendingAccountEdit=it;dialog="editar-conta"}, {bankDialogAccount=it})
-            "Orçamentos" -> BudgetsPage(Modifier.padding(pad), budgets, closedKeys, accountTx, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, budgetSort, showClosedBudgets, showArchivedBudgets, {showClosedBudgets=it}, {pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}, {budget->addMovement(budget.id)}, {budget->activeBudgetId=budget.id;section="DetalheOrçamento"}, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, budgetTypeFilter)
+            "Contas" -> AccountsPage(Modifier.padding(pad), menu=actionsMenu, accounts, transactions, activeAccount?.id, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()}, {pendingAccountEdit=null;dialog="conta"}, {pendingAccountEdit=it;dialog="editar-conta"}, {bankDialogAccount=it})
+            "Orçamentos" -> BudgetsPage(Modifier.padding(pad), budgets, closedKeys, accountTx, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, budgetSort, showClosedBudgets, showArchivedBudgets, {showClosedBudgets=it}, {pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}, {budget->addMovement(budget.id)}, {budget->activeBudgetId=budget.id;section="DetalheOrçamento"}, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, budgetTypeFilter, menu=actionsMenu)
             "DetalheOrçamento" -> BudgetDetailPage(Modifier.padding(pad), activeBudget, activeBudget?.let{(it.id to selectedBudgetMonth) in closedKeys}?:false, {budget,closed->model.setBudgetClosed(budget.id,selectedBudgetMonth,closed)}, accountTx, accounts, budgetPeriods, selectedBudgetMonth, {selectedBudgetMonth=it}, {addMovement(activeBudget?.id)}, {pendingDelete=it}, {editMovement(it)}, {budget,monthStart,amount->pendingBudgetLimit=BudgetLimitTarget(budget.id,monthStart,amount);dialog="budget-limit"}, {budget->pendingBudgetEdit=budget;dialog="editar-orçamento"}, {budget->archiveFromMonth=selectedBudgetMonth;pendingBudgetArchive=budget}, {budget->model.unarchiveBudget(budget.id)}, budgetKeywords.filter{it.budgetId==activeBudget?.id}, {text->activeBudget?.let{model.addBudgetKeyword(it.id,text)}}, {keyword->model.removeBudgetKeyword(keyword.id)})
         }
     }
@@ -1417,9 +1416,12 @@ class MainActivity : ComponentActivity() {
     }
     if(showDateFilter) DateFilterDialog(dateFrom,dateTo,{from,to->dateFrom=from;dateTo=to;showDateFilter=false},{dateFrom=null;dateTo=null;showDateFilter=false},{showDateFilter=false})
 }
-@Composable private fun AccountsPage(modifier:Modifier,accounts:List<Account>,tx:List<FinanceTransaction>,activeId:Long?,select:(Account)->Unit,add:()->Unit,edit:(Account)->Unit,bank:(Account)->Unit){
+@Composable private fun AccountsPage(modifier:Modifier,menu:@Composable ()->Unit,accounts:List<Account>,tx:List<FinanceTransaction>,activeId:Long?,select:(Account)->Unit,add:()->Unit,edit:(Account)->Unit,bank:(Account)->Unit){
     Column(modifier.fillMaxSize().padding(start=20.dp,end=20.dp,top=4.dp,bottom=20.dp).verticalScroll(rememberScrollState())){
-        Text("Toca numa conta para a pôr em vigor. Movimentos e Orçamentos mostram apenas a conta em vigor.",color=Muted,style=MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text("Toca numa conta para a pôr em vigor. Movimentos e Orçamentos mostram apenas a conta em vigor.",color=Muted,style=MaterialTheme.typography.bodySmall,modifier=Modifier.weight(1f))
+            menu()
+        }
         Spacer(Modifier.height(8.dp))
         accounts.forEach{account->AccountDetail(account,tx,account.id==activeId,{select(account)},{bank(account)}){edit(account)};Spacer(Modifier.height(10.dp))}
     }
@@ -1604,7 +1606,7 @@ class MainActivity : ComponentActivity() {
     modifier:Modifier,budgets:List<Budget>,closedKeys:Set<Pair<Long,Long>>,tx:List<FinanceTransaction>,budgetPeriods:List<BudgetPeriod>,
     selectedMonth:Long,onMonthChange:(Long)->Unit,sort:String,
     showClosed:Boolean,showArchived:Boolean,onShowClosedChange:(Boolean)->Unit,add:()->Unit,quickAdd:(Budget)->Unit,openBudget:(Budget)->Unit,
-    setClosed:(Budget,Boolean)->Unit,typeFilter:String?=null
+    setClosed:(Budget,Boolean)->Unit,typeFilter:String?=null,menu:@Composable ()->Unit={}
 ){
     val allVisible=budgets.filter{budgetVisibleInMonth(it,selectedMonth)}
     val sorted=visibleSortedBudgets(budgets,closedKeys,tx,budgetPeriods,selectedMonth,sort,showClosed,showArchived,typeFilter)
@@ -1612,7 +1614,7 @@ class MainActivity : ComponentActivity() {
     val totalSpent=moneySum(allVisible.map{budgetSpent(it,tx,selectedMonth)})
     val totalRemaining=moneySum(listOf(totalLimit,-totalSpent))
     LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item { MonthNavigator(selectedMonth,onMonthChange) }
+        item { Row(verticalAlignment=Alignment.CenterVertically){ Box(Modifier.weight(1f)){MonthNavigator(selectedMonth,onMonthChange)}; menu() } }
         item { BudgetTotalsCard(totalLimit,totalSpent,totalRemaining) }
         if(sorted.isEmpty()) item {
             if(allVisible.isNotEmpty()) EmptyCard("Todos os orçamentos deste mês estão fechados","Mostra os fechados (botão de ordenação no topo) ou reabre um orçamento no respetivo detalhe.","Mostrar fechados",{onShowClosedChange(true)})
