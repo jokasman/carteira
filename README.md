@@ -8,10 +8,10 @@ Aplicação nativa Android de finanças pessoais, construída com Kotlin, Jetpac
 - Registo de despesas, receitas e transferências, com conta, nota e recorrência.
 - Gestão de várias contas e carteiras.
 - Orçamentos mensais e histórico de limites; despesas podem ficar sem orçamento e ser associadas depois.
-- Tipos de orçamento: **Pagar** (pagas tu quando quiseres; mostra «Por pagar» até haver despesa no mês e depois «Pago»), **Débito** (débito direto; mostra «Aguarda débito» e, depois do débito, o botão «Débito feito · fechar» — nunca fecha sozinho) e **Variável** (aberto até ao fim do mês). Filtro por tipo no menu de ordenação dos Orçamentos.
+- Tipos de orçamento: **Pagar** (pagas tu quando quiseres, ex.: renda), **Débito** (débito direto; fechas à mão quando quiseres) e **Variável** (aberto até ao fim do mês). Cada cartão tem a cor do tipo (azul, roxo, laranja) e há filtro por tipo no menu de ordenação dos Orçamentos.
 - Fecho mensal de orçamentos: no detalhe de um orçamento, **Fechar este mês** retira-o da listagem por defeito e impede associá-lo a novas despesas nesse mês (pedidos de classificação, associação manual, importação CSV e divisão). Os registos existentes mantêm-se e o orçamento pode ser reaberto.
 - Relatórios, filtros e ordenação de movimentos.
-- Movimentos **tratados**: uma receita ou despesa sem orçamento pode ser marcada como tratada (botão «Marcar tratado» ou no detalhe). Continua ativa e a contar no saldo, mas sai de «Por classificar» sem precisar de orçamento nem de liquidação — por exemplo, o reforço da conta no início do mês e a retirada da sobra no fim.
+- Movimentos **tratados**: uma receita ou despesa sem orçamento pode ser marcada como tratada (interruptor «Movimento tratado» ao editar o movimento). Continua ativa e a contar no saldo, mas sai de «Por classificar» sem precisar de orçamento nem de liquidação — por exemplo, o reforço da conta no início do mês e a retirada da sobra no fim.
 - Importação de extratos CSV, deteção de duplicados e regras para associar orçamentos.
 - Envio de movimentos selecionados para classificação e liquidação por outra pessoa.
 - Interface em português e valores em euros.

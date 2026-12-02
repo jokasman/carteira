@@ -1351,7 +1351,6 @@ class MainActivity : ComponentActivity() {
                 onSelect={onSelectionChange(if(isSelected)selectedIds-transaction.id else selectedIds+transaction.id)},
                 assignBudget=assignBudget,
                 settleIncome=if(transaction.kind=="Receita"&&transaction.active&&!transaction.reviewed)requestSettlement else null,
-                toggleReviewed={t->markReviewed(t,!t.reviewed)},
                 settledExpenseCount=linkedExpenses.size,
                 viewSettlement=if(linkedExpenses.isNotEmpty()||settlementIncome!=null)viewSettlement else null,
                 settlementIncomeTitle=settlementIncomeTitle,
@@ -1605,11 +1604,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun budgetTypeColor(type:String)=when(type){BudgetType.PAGAR->Color(0xFF3B6FB6);BudgetType.DEBITO->Color(0xFF7A55B8);else->Color(0xFFC27C0E)}
+private fun budgetTypeBackground(type:String)=when(type){BudgetType.PAGAR->Color(0xFFEAF1FB);BudgetType.DEBITO->Color(0xFFF1ECFA);else->Color(0xFFFDF4E3)}
+
 @Composable private fun BudgetRow(b:Budget,tx:List<FinanceTransaction>,periods:List<BudgetPeriod>,monthStart:Long,showRemaining:Boolean=false,onQuickAdd:(()->Unit)?=null,closed:Boolean=false,archived:Boolean=false,onCloseToggle:(()->Unit)?=null,onClick:()->Unit){
     val tag=when{archived->"Arquivado";closed->"Fechado";else->null}
     val limit=budgetLimitFor(b,periods,monthStart).coerceAtLeast(0.01); val spent=budgetSpent(b,tx,monthStart); val ratio=spent/limit; val progress=ratio.toFloat().coerceIn(0f,1f)
     val dimmed=closed||archived
-    Column(Modifier.fillMaxWidth().clickable(onClick=onClick).background(if(dimmed)Color(0xFFE9ECEA) else Color.White,RoundedCornerShape(17.dp)).alpha(if(dimmed)0.6f else 1f).padding(horizontal=13.dp,vertical=10.dp)){
+    // Cor do cartão conforme o tipo (Pagar azul, Débito roxo, Variável laranja).
+    Column(Modifier.fillMaxWidth().clickable(onClick=onClick).background(budgetTypeBackground(b.type),RoundedCornerShape(17.dp))
+        .border(1.dp,budgetTypeColor(b.type).copy(alpha=.2f),RoundedCornerShape(17.dp)).alpha(if(dimmed)0.55f else 1f).padding(horizontal=13.dp,vertical=10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(b.name,color=Ink,fontWeight=FontWeight.SemiBold,maxLines=1,modifier=Modifier.weight(1f,fill=tag==null))
             if(tag!=null) Text(tag,color=Muted,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f).padding(start=6.dp))
@@ -1622,18 +1626,7 @@ class MainActivity : ComponentActivity() {
         Spacer(Modifier.height(6.dp));LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(5.dp)),color=if(ratio>1)Coral else Green,trackColor=Mint,strokeCap= androidx.compose.ui.graphics.StrokeCap.Round)
         Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically){
             Text(if(showRemaining)"Gasto ${money(spent)}" else "Gasto ${money(spent)} · "+(if(spent>limit)"Ultrapassado ${money(spent-limit)}" else "Disponível ${money(limit-spent)}"),color=if(ratio>1)Coral else Muted,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
-            // Tipo e estado: Pagar (por pagar/pago), Débito (aguarda débito/fechar à mão), Variável (sem aviso).
-            val status=when{
-                archived->null
-                b.type==BudgetType.PAGAR->if(spent>0)"Pago" else "Por pagar"
-                b.type==BudgetType.DEBITO->if(closed)null else if(spent>0)null else "Aguarda débito"
-                else->null
-            }
-            Text(BudgetType.label(b.type)+(status?.let{" · $it"}?:""),color=if(status=="Por pagar")Coral else Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
-        }
-        if(b.type==BudgetType.DEBITO&&!closed&&!archived&&spent>0&&onCloseToggle!=null) TextButton(onClick=onCloseToggle,contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(28.dp)){
-            Icon(Icons.Default.Lock,null,tint=Green,modifier=Modifier.size(14.dp));Spacer(Modifier.width(4.dp))
-            Text("Débito feito · fechar",color=Green,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
+            Text(BudgetType.label(b.type),color=budgetTypeColor(b.type),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
         }
     }
 }
