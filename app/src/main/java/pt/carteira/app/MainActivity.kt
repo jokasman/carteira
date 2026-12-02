@@ -339,6 +339,11 @@ class FinanceModel(private val dao: FinanceDao) : ViewModel() {
             dao.saveBudgetPeriod(BudgetPeriod(budgetId,monthStart,BigDecimal.valueOf(amount).setScale(2,RoundingMode.HALF_UP).toDouble()))
         }
     }
+    fun setTransactionReviewed(value:FinanceTransaction,reviewed:Boolean) = viewModelScope.launch {
+        val current=dao.transactionById(value.id)?:return@launch
+        val locked=current.settlementRevenueId!=null||(current.kind=="Receita"&&dao.settlementExpenses(current.id).isNotEmpty())
+        if(!locked&&current.kind in listOf("Despesa","Receita")) dao.updateTransaction(current.copy(reviewed=reviewed))
+    }
     fun deleteTransaction(value:FinanceTransaction) = viewModelScope.launch { dao.deleteTransactionAndClearSettlement(value) }
     fun deleteTransactions(values:List<FinanceTransaction>) = viewModelScope.launch {
         if(values.isNotEmpty()) dao.deleteTransactionsAndClearSettlement(values)
@@ -826,7 +831,7 @@ class MainActivity : ComponentActivity() {
             income.kind=="Receita"&&settlementIncomeCanBeRequested(income,transactions)&&
                 transactions.filter{it.settlementRevenueId==income.id}.all{it.id in selectedIds}
         }
-        val selectedExpenses=selected.filter{it.kind=="Despesa"&&it.budgetId==null&&it.active&&it.settlementRevenueId==null}
+        val selectedExpenses=selected.filter{it.kind=="Despesa"&&it.budgetId==null&&it.active&&it.settlementRevenueId==null&&!it.reviewed}
         val incomeRequests=selectedIncomes.filter{income->
             transactions.any{it.settlementRevenueId==income.id}||selectedExpenses.isNotEmpty()
         }.map{income->
@@ -941,7 +946,7 @@ class MainActivity : ComponentActivity() {
         }
     } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="GrupoFundos"&&activeGroup?.archived==false)||(section=="DetalheFundo"&&activeFund?.archived==false&&activeGroup?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->{groupDialog=null;showGroupDialog=true};"GrupoFundos"->newFundEnvio(null,null);"DetalheFundo"->newFundEnvio(activeFund,null);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
         when(section) {
-            "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name)
+            "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name, {t,reviewed->model.setTransactionReviewed(t,reviewed)})
             "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()}, mirrorState, mirrorSyncing, {showMirrorDialog=true})
             "GrupoFundos" -> FundGroupPage(Modifier.padding(pad), activeGroup, funds, fundOperations, fundAudit, fundLedger, groupTab, {groupTab=it}, groupSimplified, {groupSimplified=it}, fundHistory, {fundHistory=it},
                 {fund->activeFundId=fund.id;section="DetalheFundo"}, {fund->fundDialog=fund;showFundDialog=true}, {fundDialog=null;showFundDialog=true},
@@ -965,7 +970,7 @@ class MainActivity : ComponentActivity() {
         "dividir-movimento" -> pendingSplit?.let{transaction->SplitTransactionDialog(transaction,budgets,closedKeys,{firstAmount,secondAmount,firstTitle,secondTitle,firstBudgetId,secondBudgetId,done->model.splitTransaction(transaction,firstAmount,secondAmount,firstTitle,secondTitle,firstBudgetId,secondBudgetId){success->done(success);if(success){pendingSplit=null;pendingEdit=null;movementBudgetId=null;dialog=""}}},{pendingSplit=null;dialog="movimento"})}
         "liquidar-receita" -> pendingSettlementIncome?.let{income->
             val linked=transactions.filter{it.settlementRevenueId==income.id}
-            val candidates=accountTx.filter{(it.kind=="Despesa"&&it.active&&it.budgetId==null&&it.settlementRevenueId==null)}+linked
+            val candidates=accountTx.filter{(it.kind=="Despesa"&&it.active&&it.budgetId==null&&it.settlementRevenueId==null&&!it.reviewed)}+linked
             SettleIncomeDialog(income,candidates,linked.map{it.id}.toSet(),{selectedIds,done->model.settleIncome(income.id,selectedIds,done)},{pendingSettlementIncome=null;dialog=""})
         }
         "ver-liquidacao" -> pendingSettlementDetails?.let{income->SettledExpensesDialog(income,transactions.filter{it.settlementRevenueId==income.id},{pendingSettlementDetails=null;pendingSettlementIncome=income;dialog="liquidar-receita"},{pendingSettlementDetails=null;pendingUndoSettlement=income;dialog=""},{pendingSettlementDetails=null;dialog=""})}
@@ -1179,7 +1184,8 @@ class MainActivity : ComponentActivity() {
     requestEdit:(FinanceTransaction)->Unit,addMovement:()->Unit,importCsv:()->Unit,importClassificationResponse:()->Unit,
     requestClassification:(List<FinanceTransaction>)->Unit,
     requestSettlement:(FinanceTransaction)->Unit,viewSettlement:(FinanceTransaction)->Unit,
-    accountName:String?=null
+    accountName:String?=null,
+    markReviewed:(FinanceTransaction,Boolean)->Unit={_,_->}
 ){
     val context=LocalContext.current
     var kindFilter by remember{mutableStateOf("Todos")}
@@ -1196,7 +1202,7 @@ class MainActivity : ComponentActivity() {
     var sort by remember{mutableStateOf("Mais recentes")}
     var sortExpanded by remember{mutableStateOf(false)}
     val filtered=tx.filter{transaction->
-        val pendingMatches=transaction.active&&(transaction.kind=="Receita"||(transaction.kind=="Despesa"&&transaction.budgetId==null&&transaction.settlementRevenueId==null))
+        val pendingMatches=transaction.active&&!transaction.reviewed&&(transaction.kind=="Receita"||(transaction.kind=="Despesa"&&transaction.budgetId==null&&transaction.settlementRevenueId==null))
         val typeMatches=kindFilter=="Todos"||transaction.kind==kindFilter
         val budgetMatches=when(budgetFilter){
             "Sem orçamento"->transaction.kind=="Despesa"&&transaction.budgetId==null
@@ -1216,13 +1222,13 @@ class MainActivity : ComponentActivity() {
     }}
     val selectedMovements=tx.filter{it.id in selectedIds}
     val selectionMode=selectedIds.isNotEmpty()
-    val selectedUnassignedExpenses=selectedMovements.filter{it.kind=="Despesa"&&it.budgetId==null&&it.active&&it.settlementRevenueId==null}
+    val selectedUnassignedExpenses=selectedMovements.filter{it.kind=="Despesa"&&it.budgetId==null&&it.active&&it.settlementRevenueId==null&&!it.reviewed}
     val classifiableSelectedCount=selectedMovements.count{transaction->
         transaction in selectedUnassignedExpenses&&
             budgets.any{budgetVisibleInMonth(it,currentMonthStart(transaction.date))&&(it.id to currentMonthStart(transaction.date)) !in closedKeys}
     }
     val requestableIncomeCount=selectedMovements.count{income->
-        income.kind=="Receita"&&settlementIncomeCanBeRequested(income,tx)&&
+        income.kind=="Receita"&&!income.reviewed&&settlementIncomeCanBeRequested(income,tx)&&
             tx.filter{it.settlementRevenueId==income.id}.all{it.id in selectedIds}&&
             (tx.any{it.settlementRevenueId==income.id}||selectedUnassignedExpenses.isNotEmpty())
     }
@@ -1338,7 +1344,8 @@ class MainActivity : ComponentActivity() {
                 selectionMode=selectionMode,selected=isSelected,
                 onSelect={onSelectionChange(if(isSelected)selectedIds-transaction.id else selectedIds+transaction.id)},
                 assignBudget=assignBudget,
-                settleIncome=if(transaction.kind=="Receita"&&transaction.active)requestSettlement else null,
+                settleIncome=if(transaction.kind=="Receita"&&transaction.active&&!transaction.reviewed)requestSettlement else null,
+                toggleReviewed={t->markReviewed(t,!t.reviewed)},
                 settledExpenseCount=linkedExpenses.size,
                 viewSettlement=if(linkedExpenses.isNotEmpty()||settlementIncome!=null)viewSettlement else null,
                 settlementIncomeTitle=settlementIncomeTitle,
@@ -1722,7 +1729,8 @@ private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:L
     t:FinanceTransaction,accounts:List<Account>,delete:(FinanceTransaction)->Unit,edit:(FinanceTransaction)->Unit,budgets:List<Budget> = emptyList(),
     selectionMode:Boolean=false,selected:Boolean=false,onSelect:(()->Unit)?=null,assignBudget:((FinanceTransaction)->Unit)?=null,
     settleIncome:((FinanceTransaction)->Unit)?=null,settledExpenseCount:Int=0,viewSettlement:((FinanceTransaction)->Unit)?=null,settlementIncomeTitle:String?=null,
-    settlementIncome:FinanceTransaction?=null
+    settlementIncome:FinanceTransaction?=null,
+    toggleReviewed:((FinanceTransaction)->Unit)?=null
 ){
     val expense=t.kind=="Despesa"||t.kind=="Transferência"||(t.kind=="Ajuste"&&t.amount<0); val color=if(!t.active)Muted else if(expense)Coral else Green
     val settlementLocked=t.settlementRevenueId!=null||settledExpenseCount>0
@@ -1742,14 +1750,21 @@ private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:L
             Text(t.title.ifBlank{t.kind},color=if(t.active)Ink else Muted,fontWeight=FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth().padding(top=2.dp),verticalAlignment=Alignment.Top){
             Column(Modifier.weight(1f).padding(end=8.dp)){
-            val details=listOfNotNull(budgetLabel,if(t.recurring)"Recorrente" else null,when{t.importKey?.startsWith("ebp:")==true->"Banco · pendente";t.importKey?.startsWith("eb:")==true->"Banco";t.importedFromCsv||t.importKey!=null->"CSV";else->null},if(!t.active)"Inativo" else null,settlementIncomeTitle?.let{"Liquidada com $it"})
-            Text(details.joinToString(" · "),color=if(t.active&&t.kind=="Despesa"&&t.budgetId==null)Coral else Muted,style=MaterialTheme.typography.labelSmall,maxLines=1)
-            if(t.kind=="Despesa"&&t.budgetId==null&&assignBudget!=null) TextButton(
-                onClick={assignBudget(t)},contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(30.dp)
-            ){Text("Atribuir orçamento",color=Green,style=MaterialTheme.typography.labelSmall)}
-            if(t.kind=="Receita"&&t.active&&!selectionMode&&settleIncome!=null) TextButton(
-                onClick={settleIncome(t)},contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(30.dp)
-            ){Text("Liquidar",color=Green,style=MaterialTheme.typography.labelSmall)}
+            val details=listOfNotNull(budgetLabel,if(t.recurring)"Recorrente" else null,when{t.importKey?.startsWith("ebp:")==true->"Banco · pendente";t.importKey?.startsWith("eb:")==true->"Banco";t.importedFromCsv||t.importKey!=null->"CSV";else->null},if(!t.active)"Inativo" else null,if(t.reviewed)"Tratado" else null,settlementIncomeTitle?.let{"Liquidada com $it"})
+            Text(details.joinToString(" · "),color=if(t.active&&t.kind=="Despesa"&&t.budgetId==null&&!t.reviewed)Coral else Muted,style=MaterialTheme.typography.labelSmall,maxLines=1)
+            // "Tratado": o movimento fica ativo (conta no saldo) mas sai de "Por classificar".
+            val canReview=toggleReviewed!=null&&!selectionMode&&t.active&&!settlementLocked&&(t.kind=="Receita"||(t.kind=="Despesa"&&t.budgetId==null))
+            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                if(t.kind=="Despesa"&&t.budgetId==null&&!t.reviewed&&assignBudget!=null) TextButton(
+                    onClick={assignBudget(t)},contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(30.dp)
+                ){Text("Atribuir orçamento",color=Green,style=MaterialTheme.typography.labelSmall)}
+                if(t.kind=="Receita"&&t.active&&!selectionMode&&settleIncome!=null) TextButton(
+                    onClick={settleIncome(t)},contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(30.dp)
+                ){Text("Liquidar",color=Green,style=MaterialTheme.typography.labelSmall)}
+                if(canReview) TextButton(
+                    onClick={toggleReviewed!!(t)},contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(30.dp)
+                ){Text(if(t.reviewed)"Desfazer tratado" else "Marcar tratado",color=if(t.reviewed)Muted else Green,style=MaterialTheme.typography.labelSmall)}
+            }
             if(t.kind=="Receita"&&!t.active&&settledExpenseCount>0&&viewSettlement!=null) TextButton(
                 onClick={viewSettlement(t)},contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp),modifier=Modifier.height(30.dp)
             ){Text("Ver liquidação · $settledExpenseCount despesas",color=Green,style=MaterialTheme.typography.labelSmall)}
@@ -1924,6 +1939,7 @@ private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:L
     var kind by remember(movementId){mutableStateOf(initial?.kind?:"Despesa")}
     var adjustmentDecreases by remember(movementId){mutableStateOf(initial?.let{it.kind=="Ajuste"&&it.amount<0}?:false)}
     var active by remember(movementId){mutableStateOf(initial?.active?:true)}
+    var reviewed by remember(movementId){mutableStateOf(initial?.reviewed?:false)}
     var note by remember(movementId){mutableStateOf(initial?.note.orEmpty())}
     var recurring by remember(movementId){mutableStateOf(initial?.recurring?:false)}
     var accountId by remember(movementId){mutableLongStateOf(initial?.accountId?:defaultAccountId?.takeIf{id->accounts.any{it.id==id}}?:accounts.firstOrNull()?.id?:0L)}
@@ -1970,6 +1986,13 @@ private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:L
                     Text("Os movimentos inativos não entram nos saldos nem nos orçamentos.",color=Muted,style=MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked=active,onCheckedChange={active=it})
+            }
+            if(initial!=null&&kind in listOf("Despesa","Receita")) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f)){
+                    Text("Movimento tratado",color=Ink,fontWeight=FontWeight.SemiBold)
+                    Text("Continua a contar no saldo, mas sai de «Por classificar» sem orçamento nem liquidação. Útil para o reforço mensal da conta e para a retirada da sobra.",color=Muted,style=MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked=reviewed,onCheckedChange={reviewed=it})
             }
             if(initial!=null) Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
                 OutlinedButton(onClick={split(initial.copy(active=active))},modifier=Modifier.fillMaxWidth()){
@@ -2032,7 +2055,7 @@ private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:L
                     val signedAmount=if(kind=="Ajuste"&&adjustmentDecreases)-parsedAmount else parsedAmount
                     val movementCategory=initial?.takeIf{it.kind==kind}?.category?.takeIf{it.isNotBlank()}?:defaultMovementCategory(kind)
                     val value=(initial?:FinanceTransaction(title="",amount=signedAmount,kind=kind,category=movementCategory,accountId=accountId)).copy(
-                        title=title,amount=signedAmount,kind=kind,category=movementCategory,accountId=accountId,date=movementDate,active=active,
+                        title=title,amount=signedAmount,kind=kind,category=movementCategory,accountId=accountId,date=movementDate,active=active,reviewed=reviewed&&kind in listOf("Despesa","Receita"),
                         recurring=recurring,note=note,toAccountId=if(kind=="Transferência")destinationId else null,
                         budgetId=if(kind=="Despesa")selectedBudget?.id else null
                     )

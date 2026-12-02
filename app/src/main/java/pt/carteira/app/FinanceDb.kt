@@ -25,7 +25,10 @@ data class FinanceTransaction(
     val importKey: String? = null,
     @ColumnInfo(defaultValue = "1") val active: Boolean = true,
     @ColumnInfo(defaultValue = "0") val importedFromCsv: Boolean = false,
-    val settlementRevenueId: Long? = null
+    val settlementRevenueId: Long? = null,
+    /** "Tratado": continua ativo e a contar no saldo, mas sai de "Por classificar" sem orçamento nem liquidação
+     *  (ex.: reforço mensal da conta para os orçamentos ou retirada da sobra no fim do mês). */
+    @ColumnInfo(defaultValue = "0") val reviewed: Boolean = false
 )
 
 @Entity(tableName = "budgets")
@@ -183,7 +186,7 @@ data class BudgetKeyword(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
     }
 }
 
-@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class, FundGroup::class, FundAudit::class], version = 15, exportSchema = false)
+@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class, FundGroup::class, FundAudit::class], version = 16, exportSchema = false)
 abstract class FinanceDb : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
@@ -308,9 +311,14 @@ abstract class FinanceDb : RoomDatabase() {
                 db.execSQL("UPDATE fund_audit SET kind = 'ENVIO' WHERE kind = 'LIQUIDACAO'")
             }
         }
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         fun get(context: Context): FinanceDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, FinanceDb::class.java, "carteira.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                 .build().also { instance = it }
         }
     }
