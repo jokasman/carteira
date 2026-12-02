@@ -693,6 +693,7 @@ class MainActivity : ComponentActivity() {
     var showArchivedBudgets by remember { mutableStateOf(false) }
     var budgetTypeFilter by remember { mutableStateOf<String?>(null) }
     var topMenuExpanded by remember { mutableStateOf(false) }
+    var showCompareDialog by remember { mutableStateOf(false) }
     var budgetMenuExpanded by remember { mutableStateOf(false) }
     var budgetReportBusy by remember { mutableStateOf(false) }
     var pendingCsvImport by remember { mutableStateOf<ParsedBankCsv?>(null) }
@@ -869,6 +870,25 @@ class MainActivity : ComponentActivity() {
     }
     fun addMovement(budgetId: Long? = null) { pendingEdit = null; movementBudgetId = budgetId; dialog = "movimento" }
     fun editMovement(value: FinanceTransaction) { pendingEdit = value; movementBudgetId = null; dialog = "movimento" }
+    // Relatório PDF a comparar dois meses (formato espelhado: mês A à esquerda, mês B à direita).
+    fun shareCompareReport(monthA:Long,monthB:Long,mode:CompareMode){
+        if(budgetReportBusy) return
+        val rows=budgets.filter{budgetVisibleInMonth(it,monthB)&&(budgetTypeFilter==null||it.type==budgetTypeFilter)}.map{b->
+            CompareRow(b.name,budgetLimitFor(b,budgetPeriods,monthA),budgetSpent(b,accountTx,monthA),budgetLimitFor(b,budgetPeriods,monthB),budgetSpent(b,accountTx,monthB))
+        }
+        fun short(m:Long)=SimpleDateFormat("MMM",Locale("pt","PT")).format(Date(m)).replace(".","").replaceFirstChar{it.titlecase(Locale("pt","PT"))}
+        fun long(m:Long)=short(m)+" "+SimpleDateFormat("yyyy",Locale("pt","PT")).format(Date(m))
+        budgetReportBusy=true
+        coroutineScope.launch {
+            try {
+                val file=withContext(Dispatchers.IO){buildBudgetsComparePdf(context,activeAccount?.name,long(monthA),long(monthB),short(monthA),short(monthB),mode,rows)}
+                sharePdfToWhatsApp(context,file)
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                android.widget.Toast.makeText(context,"Não foi possível gerar o relatório: ${e.message?:e.javaClass.simpleName}",android.widget.Toast.LENGTH_LONG).show()
+            } finally { budgetReportBusy=false }
+        }
+    }
     fun shareBudgetsReport(){
         if(budgetReportBusy) return
         val month=selectedBudgetMonth
@@ -906,6 +926,7 @@ class MainActivity : ComponentActivity() {
                         "Orçamentos"->{
                             action("Novo orçamento",Icons.Default.Add){pendingBudgetLimit=null;pendingBudgetEdit=null;dialog="orçamento"}
                             action("Partilhar relatório PDF",Icons.Default.PictureAsPdf,enabled=!budgetReportBusy){shareBudgetsReport()}
+                            action("Comparar meses (PDF)",Icons.Default.CompareArrows,enabled=!budgetReportBusy){showCompareDialog=true}
                             HorizontalDivider();heading("Ordenar")
                             listOf("Maior gasto","Menor gasto","Maior limite","Menor limite","Maior percentagem","Menor percentagem","Nome A–Z","Nome Z–A").forEach{option->
                                 DropdownMenuItem(text={Text(option,fontWeight=if(option==budgetSort)FontWeight.Bold else FontWeight.Normal,color=if(option==budgetSort)Green else Ink)},onClick={budgetSort=option;topMenuExpanded=false})
@@ -1096,6 +1117,7 @@ class MainActivity : ComponentActivity() {
             if(error==null){fundNotice="Importação do grupo ${data.groupName} concluída.";activeFundId=null;groupTab=0;if(groupId!=null){activeGroupId=groupId;section="GrupoFundos"} else section="Fundos"}
         }},{pendingDebtMateImport=null})
     }
+    if(showCompareDialog) CompareMonthsDialog(selectedBudgetMonth,{monthA,monthB,mode->showCompareDialog=false;shareCompareReport(monthA,monthB,mode)},{showCompareDialog=false})
     if(showMirrorDialog) MirrorDialog(mirrorState,mirrorSyncing,
         {code,done->
             val link=parseMirrorCode(code)
@@ -1649,6 +1671,31 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+@Composable private fun CompareMonthsDialog(initialMonth:Long,generate:(Long,Long,CompareMode)->Unit,close:()->Unit){
+    var monthB by remember{mutableLongStateOf(initialMonth)}
+    var monthA by remember{mutableLongStateOf(shiftMonth(initialMonth,-1))}
+    var mode by remember{mutableStateOf(CompareMode.LIMITS)}
+    AlertDialog(
+        onDismissRequest=close,
+        title={Text("Comparar meses",color=Ink,fontWeight=FontWeight.Bold)},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Mês anterior (à esquerda)",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
+            MonthNavigator(monthA){monthA=it}
+            Text("Mês a comparar (à direita)",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
+            MonthNavigator(monthB){monthB=it}
+            Text("Relatório",color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(selected=mode==CompareMode.LIMITS,onClick={mode=CompareMode.LIMITS},label={Text("Início do mês")})
+                FilterChip(selected=mode==CompareMode.FULL,onClick={mode=CompareMode.FULL},label={Text("Completo")})
+            }
+            Text(if(mode==CompareMode.LIMITS)"Mostra o limite do mês a comparar e se cobre o gasto do mês anterior. Ideal no início do mês." else "Mostra gasto, limite e percentagem dos dois meses, lado a lado.",color=Muted,style=MaterialTheme.typography.bodySmall)
+            if(monthA==monthB) Text("Escolhe dois meses diferentes.",color=Coral,style=MaterialTheme.typography.bodySmall)
+        }},
+        confirmButton={TextButton(enabled=monthA!=monthB,onClick={generate(monthA,monthB,mode)}){Text("Gerar PDF",color=Green,fontWeight=FontWeight.Bold)}},
+        dismissButton={TextButton(onClick=close){Text("Cancelar",color=Muted)}}
+    )
 }
 
 @Composable private fun MonthNavigator(month:Long,onMonthChange:(Long)->Unit){

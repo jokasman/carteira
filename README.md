@@ -11,6 +11,7 @@ Aplicação nativa Android de finanças pessoais, construída com Kotlin, Jetpac
 - Tipos de orçamento: **Pagar** (pagas tu quando quiseres, ex.: renda), **Débito** (débito direto; fechas à mão quando quiseres) e **Variável** (aberto até ao fim do mês). Cada cartão tem a cor do tipo (azul, roxo, laranja) e há filtro por tipo no menu de ordenação dos Orçamentos.
 - Fecho mensal de orçamentos: no detalhe de um orçamento, **Fechar este mês** retira-o da listagem por defeito e impede associá-lo a novas despesas nesse mês (pedidos de classificação, associação manual, importação CSV e divisão). Os registos existentes mantêm-se e o orçamento pode ser reaberto.
 - Relatórios, filtros e ordenação de movimentos.
+- Relatório PDF para comparar dois meses (Orçamentos → ⋮ → Comparar meses): mês anterior à esquerda e mês comparado à direita, agrupados pela comparação dos limites (abaixo do gasto anterior, alterado, igual). Opção «Início do mês» (limite novo e se cobre o gasto anterior) ou «Completo» (gasto / limite dos dois meses).
 - Movimentos **tratados**: uma receita ou despesa sem orçamento pode ser marcada como tratada (interruptor «Movimento tratado» ao editar o movimento). Continua ativa e a contar no saldo, mas sai de «Por classificar» sem precisar de orçamento nem de liquidação — por exemplo, o reforço da conta no início do mês e a retirada da sobra no fim.
 - Importação de extratos CSV, deteção de duplicados e regras para associar orçamentos.
 - Envio de movimentos selecionados para classificação e liquidação por outra pessoa.
