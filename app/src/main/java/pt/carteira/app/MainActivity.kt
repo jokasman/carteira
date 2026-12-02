@@ -893,7 +893,9 @@ class MainActivity : ComponentActivity() {
     val canAddBudgetMovement = activeBudget != null && selectedBudgetMonth == currentMonthStart() && budgetVisibleInMonth(activeBudget, selectedBudgetMonth) && (activeBudget.id to selectedBudgetMonth) !in closedKeys
     val pageTitle = when (section) { "DetalheOrçamento" -> activeBudget?.name ?: "Orçamento"; "GrupoFundos" -> activeGroup?.name ?: "Grupo"; "DetalheFundo" -> activeFund?.name ?: "Fundo"; else -> section }
     Scaffold(containerColor=Paper, topBar={
-        Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(horizontal=22.dp, vertical=18.dp), verticalAlignment=Alignment.CenterVertically) {
+        // Movimentos tem o seu próprio cabeçalho compacto (pesquisa + menu ⋮) dentro da página.
+        if(section=="Movimentos") Spacer(Modifier.fillMaxWidth().background(Paper).statusBarsPadding())
+        else Row(Modifier.fillMaxWidth().background(Paper).statusBarsPadding().padding(horizontal=22.dp, vertical=18.dp), verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(if(section in listOf("Movimentos","Orçamentos","DetalheOrçamento")&&activeAccount!=null)"CARTEIRA · ${activeAccount.name.uppercase()}" else "CARTEIRA", style=MaterialTheme.typography.labelMedium, color=Green, fontWeight=FontWeight.Bold, maxLines=1); Text(pageTitle, style=MaterialTheme.typography.headlineSmall, color=Ink, fontWeight=FontWeight.Bold) }
             if(section=="Movimentos"){
                 TextButton(onClick={openCsvPicker()},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.FileOpen,null,tint=Green,modifier=Modifier.size(18.dp));Spacer(Modifier.width(3.dp));Text("CSV",color=Green)}
@@ -952,7 +954,7 @@ class MainActivity : ComponentActivity() {
         }
     } }, floatingActionButton={ if(section in listOf("Movimentos","Orçamentos","Contas","Fundos")||(section=="DetalheOrçamento"&&canAddBudgetMovement)||(section=="GrupoFundos"&&activeGroup?.archived==false)||(section=="DetalheFundo"&&activeFund?.archived==false&&activeGroup?.archived==false)) FloatingActionButton(onClick={when(section){"Fundos"->{groupDialog=null;showGroupDialog=true};"GrupoFundos"->newFundEnvio(null,null);"DetalheFundo"->newFundEnvio(activeFund,null);"Orçamentos"->{pendingEdit=null;dialog="orçamento"};"Contas"->dialog="conta";"DetalheOrçamento"->addMovement(activeBudgetId);else->addMovement()}},containerColor=Green,contentColor=Color.White){Icon(Icons.Default.Add,"Adicionar")} }) { pad ->
         when(section) {
-            "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name, {t,reviewed->model.setTransactionReviewed(t,reviewed)})
+            "Movimentos" -> TransactionsPage(Modifier.padding(pad), accountTx, accounts, budgets, closedKeys, selectedMovementIds, {selectedMovementIds=it}, {pendingBulkDelete=it}, {pendingBudgetAssignment=it;dialog="atribuir-orçamento"}, {editMovement(it)}, {addMovement()}, {openCsvPicker()}, {openClassificationPicker()}, {requestMovementClassification(it)}, {pendingSettlementIncome=it;dialog="liquidar-receita"}, {pendingSettlementDetails=it;dialog="ver-liquidacao"}, activeAccount?.name, {t,reviewed->model.setTransactionReviewed(t,reviewed)}, activeAccount, {account->activeAccountId=account.id;prefs.edit().putLong("active_account_id",account.id).apply();selectedMovementIds=emptySet()})
             "Fundos" -> FundGroupsPage(Modifier.padding(pad), fundGroups, funds, fundLedger, showInactiveGroups, {showInactiveGroups=it}, {openFundGroup(it)}, {groupDialog=null;showGroupDialog=true}, {openDebtMatePicker()}, mirrorState, mirrorSyncing, {showMirrorDialog=true})
             "GrupoFundos" -> FundGroupPage(Modifier.padding(pad), activeGroup, funds, fundOperations, fundAudit, fundLedger, groupTab, {groupTab=it}, groupSimplified, {groupSimplified=it}, fundHistory, {fundHistory=it},
                 {fund->activeFundId=fund.id;section="DetalheFundo"}, {fund->fundDialog=fund;showFundDialog=true}, {fundDialog=null;showFundDialog=true},
@@ -1191,8 +1193,12 @@ class MainActivity : ComponentActivity() {
     requestClassification:(List<FinanceTransaction>)->Unit,
     requestSettlement:(FinanceTransaction)->Unit,viewSettlement:(FinanceTransaction)->Unit,
     accountName:String?=null,
-    markReviewed:(FinanceTransaction,Boolean)->Unit={_,_->}
+    markReviewed:(FinanceTransaction,Boolean)->Unit={_,_->},
+    activeAccount:Account?=null,selectAccount:(Account)->Unit={}
 ){
+    var query by remember{mutableStateOf("")}
+    var menuExpanded by remember{mutableStateOf(false)}
+    var accountMenu by remember{mutableStateOf(false)}
     val context=LocalContext.current
     var kindFilter by remember{mutableStateOf("Todos")}
     var budgetFilter by remember{mutableStateOf("Todos")}
@@ -1219,7 +1225,9 @@ class MainActivity : ComponentActivity() {
         val originMatches=when(originFilter){"CSV"->isCsv;"Manual"->!isCsv;else->true}
         val activeMatches=(!pendingView||pendingMatches)&&(showInactive||transaction.active)
         val dateMatches=(dateFrom==null||transaction.date>=dateFrom!!) && (dateTo==null||transaction.date<=endOfDay(dateTo!!))
-        typeMatches&&budgetMatches&&originMatches&&activeMatches&&dateMatches
+        val queryKey=movementSearchKey(query)
+        val queryMatches=queryKey.isEmpty()||movementSearchKey(transaction.title).contains(queryKey)||movementSearchKey(transaction.note).contains(queryKey)
+        typeMatches&&budgetMatches&&originMatches&&activeMatches&&dateMatches&&queryMatches
     }.let{list->when(sort){
         "Mais antigos"->list.sortedWith(compareBy<FinanceTransaction>{it.date}.thenBy{it.id})
         "Maior valor"->list.sortedWith(compareByDescending<FinanceTransaction>{kotlin.math.abs(it.amount)}.thenByDescending{it.date})
@@ -1244,6 +1252,8 @@ class MainActivity : ComponentActivity() {
     val dateFormatter=remember{SimpleDateFormat("dd/MM/yyyy",Locale("pt","PT"))}
     val dateFilterLabel=when{
         dateFrom==null&&dateTo==null->"Todas as datas"
+        dateFrom!=null&&dateTo!=null&&dateFrom==currentMonthStart(dateFrom!!)&&dateTo==monthEndDay(dateFrom!!)->
+            SimpleDateFormat("MMM yyyy",Locale("pt","PT")).format(Date(dateFrom!!)).replace(".","").replaceFirstChar{it.titlecase(Locale("pt","PT"))}
         dateFrom==null->"Até ${dateFormatter.format(Date(dateTo!!))}"
         dateTo==null->"Desde ${dateFormatter.format(Date(dateFrom!!))}"
         else->"${dateFormatter.format(Date(dateFrom!!))} – ${dateFormatter.format(Date(dateTo!!))}"
@@ -1266,10 +1276,33 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.width(5.dp));Text(if(allVisibleSelected)"Desmarcar todos" else "Selecionar todos",color=Green)
                 }
             }
-        } else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Text("${filtered.size} movimentos",Modifier.weight(1f),color=Muted,style=MaterialTheme.typography.labelSmall)
-            TextButton(onClick={
-                val summary=listOfNotNull(
+        }
+        // Cabeçalho compacto: pesquisa (com a conta em vigor) e menu ⋮ com as ações.
+        if(!selectionMode) Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.weight(1f).height(46.dp).background(Color.White,RoundedCornerShape(23.dp)).padding(start=14.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
+                Icon(Icons.Default.Search,null,tint=Muted,modifier=Modifier.size(20.dp))
+                Box(Modifier.weight(1f).padding(horizontal=8.dp),contentAlignment=Alignment.CenterStart){
+                    if(query.isEmpty()) Text("Procurar",color=Muted,maxLines=1)
+                    androidx.compose.foundation.text.BasicTextField(query,{query=it},singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=Ink),modifier=Modifier.fillMaxWidth())
+                }
+                if(query.isNotEmpty()) IconButton(onClick={query=""},modifier=Modifier.size(32.dp)){Icon(Icons.Default.Close,"Limpar pesquisa",tint=Muted,modifier=Modifier.size(18.dp))}
+                else if(activeAccount!=null) Box{
+                    TextButton(onClick={accountMenu=true},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){
+                        Text(activeAccount.name,color=Green,fontWeight=FontWeight.SemiBold,maxLines=1);Icon(Icons.Default.ArrowDropDown,null,tint=Green)
+                    }
+                    DropdownMenu(expanded=accountMenu,onDismissRequest={accountMenu=false}){
+                        accounts.forEach{account->DropdownMenuItem(text={Text(account.name,fontWeight=if(account.id==activeAccount.id)FontWeight.Bold else FontWeight.Normal,color=if(account.id==activeAccount.id)Green else Ink)},onClick={accountMenu=false;selectAccount(account)})}
+                    }
+                }
+            }
+            Box{
+                IconButton(onClick={menuExpanded=true}){Icon(Icons.Default.MoreVert,"Mais ações",tint=Green)}
+                DropdownMenu(expanded=menuExpanded,onDismissRequest={menuExpanded=false}){
+                    DropdownMenuItem(text={Text("Importar CSV")},leadingIcon={Icon(Icons.Default.FileOpen,null,tint=Green)},onClick={menuExpanded=false;importCsv()})
+                    DropdownMenuItem(text={Text("Importar resposta")},leadingIcon={Icon(Icons.Default.AssignmentTurnedIn,null,tint=Green)},onClick={menuExpanded=false;importClassificationResponse()})
+                    DropdownMenuItem(text={Text("Partilhar no WhatsApp")},leadingIcon={Icon(Icons.Default.Share,null,tint=Green)},enabled=filtered.isNotEmpty(),onClick={
+                        menuExpanded=false
+                        val summary=listOfNotNull(
                     if(pendingView)"Por classificar" else null,
                     dateFilterLabel,
                     if(kindFilter!="Todos")kindFilter else null,
@@ -1279,10 +1312,8 @@ class MainActivity : ComponentActivity() {
                 )
                 val rows=filtered.map{t->ShareMovement(t.date,t.title,t.kind,t.amount,t.budgetId?.let{id->budgets.firstOrNull{it.id==id}?.name},t.active)}
                 shareTextToWhatsApp(context,buildMovementsShareText(accountName,summary,sort,rows,sort=="Mais recentes"||sort=="Mais antigos"))
-            },enabled=filtered.isNotEmpty(),contentPadding=PaddingValues(horizontal=6.dp,vertical=0.dp),modifier=Modifier.height(32.dp)){
-                Icon(Icons.Default.Share,null,tint=if(filtered.isNotEmpty())Green else Muted,modifier=Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("WhatsApp",color=if(filtered.isNotEmpty())Green else Muted,style=MaterialTheme.typography.labelMedium)
+                    })
+                }
             }
         }
         fun togglePending(){
@@ -1296,20 +1327,25 @@ class MainActivity : ComponentActivity() {
                 pendingView=true
             }
         }
-        val activeFilterCount=listOf(pendingView,kindFilter!="Todos",budgetFilter!="Todos",showInactive,originFilter!="Todas",dateFrom!=null||dateTo!=null).count{it}
-        Row(Modifier.fillMaxWidth().padding(bottom=2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            FilterChip(
-                selected=filtersExpanded||activeFilterCount>0,onClick={filtersExpanded=!filtersExpanded},
-                label={Text(if(activeFilterCount>0)"Filtros ($activeFilterCount)" else "Filtros")},
-                leadingIcon={Icon(Icons.Default.FilterList,null,modifier=Modifier.size(18.dp))},
-                trailingIcon={Icon(if(filtersExpanded)Icons.Default.ExpandLess else Icons.Default.ExpandMore,null,modifier=Modifier.size(18.dp))},
-                colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Mint)
-            )
-            FilterChip(selected=pendingView,onClick={togglePending()},label={Text("Por classificar")},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Mint))
-            if(activeFilterCount>0) TextButton(onClick={
-                pendingView=false;datesBeforePendingView=null;kindFilter="Todos";budgetFilter="Todos";showInactive=false;originFilter="Todas";dateFrom=null;dateTo=null
-            },contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Text("Limpar",color=Coral)}
+        val activeFilterCount=listOf(kindFilter!="Todos",budgetFilter!="Todos",showInactive,originFilter!="Todas").count{it}
+        fun clearFilters(){pendingView=false;datesBeforePendingView=null;kindFilter="Todos";budgetFilter="Todos";showInactive=false;originFilter="Todas";dateFrom=null;dateTo=null}
+        // Uma só linha de filtros: Por classificar (com contagem), datas, outros filtros e ordenação.
+        Row(Modifier.fillMaxWidth().padding(bottom=4.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            FilterChip(selected=pendingView,onClick={togglePending()},label={Text(if(pendingView)"Por classificar · ${filtered.size}" else "Por classificar")},
+                colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Green,selectedLabelColor=Color.White))
+            FilterChip(selected=dateFrom!=null||dateTo!=null,onClick={showDateFilter=true},label={Text(dateFilterLabel)},
+                leadingIcon={Icon(Icons.Default.CalendarMonth,null,modifier=Modifier.size(18.dp))},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Mint))
+            FilterChip(selected=filtersExpanded||activeFilterCount>0,onClick={filtersExpanded=!filtersExpanded},
+                label={if(activeFilterCount>0)Text("$activeFilterCount",color=Color.White,style=MaterialTheme.typography.labelSmall,modifier=Modifier.background(Coral,RoundedCornerShape(8.dp)).padding(horizontal=6.dp)) else Text("Filtros")},
+                leadingIcon={Icon(Icons.Default.FilterList,"Filtros",modifier=Modifier.size(18.dp))},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Mint))
+            Box{
+                FilterChip(selected=false,onClick={sortExpanded=true},label={Icon(Icons.Default.SwapVert,"Ordenar: $sort",modifier=Modifier.size(18.dp))})
+                DropdownMenu(expanded=sortExpanded,onDismissRequest={sortExpanded=false}){
+                    listOf("Mais recentes","Mais antigos","Maior valor","Menor valor").forEach{option->DropdownMenuItem(text={Text(option,fontWeight=if(option==sort)FontWeight.Bold else FontWeight.Normal,color=if(option==sort)Green else Ink)},onClick={sort=option;sortExpanded=false})}
+                }
+            }
         }
+        if(!pendingView&&!selectionMode) Text("${filtered.size} movimentos · ${sort.lowercase()}",color=Muted,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(start=4.dp,bottom=4.dp))
         if(filtersExpanded) Column(Modifier.fillMaxWidth().padding(bottom=4.dp).background(Color.White,RoundedCornerShape(14.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             @Composable fun group(title:String,content:@Composable ()->Unit){
                 Text(title,color=Muted,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold)
@@ -1323,19 +1359,9 @@ class MainActivity : ComponentActivity() {
             group("Orçamento"){listOf("Todos" to "Todos","Com orçamento" to "Com orçamento","Sem orçamento" to "Sem orçamento").forEach{(value,label)->option(label,budgetFilter==value){budgetFilter=value}}}
             group("Estado"){option("Só ativos",!showInactive){showInactive=false};option("Incluir inativos",showInactive){showInactive=true}}
             group("Origem"){listOf("Todas" to "Todas","CSV" to "CSV","Manual" to "Manual").forEach{(value,label)->option(label,originFilter==value){originFilter=value}}}
-            Text("Os filtros combinam-se entre si. A data e a ordenação estão logo abaixo.",color=Muted,style=MaterialTheme.typography.labelSmall)
-        }
-        Row(Modifier.fillMaxWidth().padding(bottom=2.dp),verticalAlignment=Alignment.CenterVertically){
-            FilterChip(
-                selected=dateFrom!=null||dateTo!=null,onClick={showDateFilter=true},
-                label={Text(dateFilterLabel)},leadingIcon={Icon(Icons.Default.CalendarMonth,null,modifier=Modifier.size(18.dp))},
-                colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Mint)
-            )
-            Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd){
-                TextButton(onClick={sortExpanded=true},contentPadding=PaddingValues(horizontal=6.dp,vertical=2.dp)){Icon(Icons.Default.Sort,null,tint=Green);Spacer(Modifier.width(4.dp));Text(sort,color=Green)}
-                DropdownMenu(expanded=sortExpanded,onDismissRequest={sortExpanded=false}){
-                    listOf("Mais recentes","Mais antigos","Maior valor","Menor valor").forEach{option->DropdownMenuItem(text={Text(option)},onClick={sort=option;sortExpanded=false})}
-                }
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text("Os filtros combinam-se entre si.",color=Muted,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
+                TextButton(onClick={clearFilters();filtersExpanded=false}){Text("Limpar filtros",color=Coral)}
             }
         }
         if(selectionMode) Text("$classifiableSelectedCount despesas classificáveis · $requestableIncomeCount receitas liquidáveis · mantém premido para selecionar mais",color=Muted,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(bottom=5.dp))
@@ -1689,6 +1715,9 @@ private fun budgetTypeBackground(type:String)=when(type){BudgetType.PAGAR->Color
         }
     }
 }
+
+internal fun movementSearchKey(value:String)=
+    java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"),"").lowercase(Locale("pt","PT")).trim()
 
 internal fun keywordBudgetFor(title:String,keywords:List<BudgetKeyword>,allowed:(Long)->Boolean):Long? {
     val key=normalizeMovementKey(title)
