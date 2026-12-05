@@ -1,14 +1,31 @@
 # Estado atual da Carteira
 
-Atualizado em 8 de novembro de 2026.
+Atualizado em 5 de dezembro de 2026. Última versão publicada: **1.18.0** (versionCode 44), na release `v1.18.0` de 2 de dezembro de 2026. No código: **1.18.1** (versionCode 45), com os testes, as proteções do banco no Worker e a correção do `requestId` vazio; é publicada quando chegar ao `main`.
 
 ## Repositório e publicação
 
 - Repositório: `jokasman/carteira`; branch de produção: `main`.
-- A divisão de despesas na classificação partilhada substitui a divisão de receitas anterior; as partes são movimentos independentes na Carteira e podem voltar a ser divididas.
 - GitHub Pages está ativo a partir de `main` e `/docs`: https://jokasman.github.io/carteira/classificacao/.
 - A página estática vive em `docs/classificacao/index.html`.
 - As ligações antigas com pedidos/respostas embutidos são mantidas em `docs/classificacao/legacy.html` para não interromper classificações já partilhadas.
+- `docs/privacidade.html` e `docs/termos.html` são as páginas públicas usadas no registo da aplicação na Enable Banking.
+
+## O que mudou desde a 1.2.5
+
+- 1.3.x: fecho mensal de orçamentos, arquivo a partir de um mês, filtros e ordenação nos Orçamentos e nos Movimentos.
+- 1.4.0: palavras-chave por orçamento para atribuição automática (base de dados v12).
+- 1.5.0: três separadores, abrindo nos Orçamentos; a conta em vigor filtra movimentos e orçamentos.
+- 1.6.0–1.6.3: **ligação ao banco via Enable Banking**, por conta, com deteção de duplicados, movimentos pendentes confirmados no mesmo registo e tolerância a mudanças da data de lançamento.
+- 1.7.0: APK de release (não depurável); token do dispositivo cifrado com o Android Keystore e excluído das cópias de segurança; desligar do banco revoga o consentimento.
+- 1.8.0: pré-visualização da sincronização, com os orçamentos sugeridos, antes de importar.
+- 1.9.x–1.10.0: partilha de movimentos por WhatsApp, relatório PDF dos orçamentos e primeira versão dos Fundos.
+- 1.11.0–1.12.1: Fundos ao estilo do DebtMate (grupos, modo simplificado, histórico); desde a 1.12.0 só há envios entre fundos.
+- 1.13.0: espelho no DebtMate (só consulta).
+- 1.14.0: movimentos tratados.
+- 1.15.x: tipos de orçamento (Pagar, Débito, Variável) com cor por tipo.
+- 1.16.0–1.17.1: cabeçalhos compactos e menu ⋮ em todos os ecrãs.
+- 1.18.0: relatório PDF para comparar dois meses.
+- 1.18.1: sem mudanças visíveis; cálculos de saldos e orçamentos em `Budgets.kt`, testes automáticos e recusa de pedidos de classificação com `requestId` vazio.
 
 ## Fluxo de classificação e liquidação
 
@@ -20,7 +37,7 @@ Atualizado em 8 de novembro de 2026.
 6. A soma das partes da despesa tem de ser exatamente igual ao movimento original. Cada parte sem orçamento aparece separadamente na lista de liquidação; as partes com orçamento ficam fora dessa lista. É possível guardar só a divisão. A igualdade exata das liquidações continua a ser validada em cêntimos.
 7. O destinatário avisa o remetente quando termina. O remetente abre o mesmo link, descarrega o JSON e, na app, abre **Movimentos → Resposta**, revê as partes e toca em **Aplicar decisões**. A Carteira guarda cada parte como um movimento independente, com o orçamento e a liquidação que lhe correspondem; esses movimentos podem voltar a ser divididos na app.
 
-## Limites de privacidade
+## Limites de privacidade da classificação
 
 - O pedido é limitado aos movimentos escolhidos pelo utilizador; não exporta a base de dados, contas bancárias ou notas.
 - Para tomar a decisão, o destinatário vê os títulos, datas e valores dos movimentos enviados, além das opções de orçamento pertinentes.
@@ -29,37 +46,53 @@ Atualizado em 8 de novembro de 2026.
 - O pedido original fica na área privada da app por até 30 dias, é excluído das cópias de segurança Android e é apagado após importação bem-sucedida.
 - A app volta a validar o pedido, o estado atual dos movimentos, a disponibilidade dos orçamentos, os valores e nomes das partes e a igualdade exata dos totais. Cria as partes e liga cada liquidação às parcelas selecionadas na mesma transação local.
 
-## Android e entrega de APK
+## Ligação ao banco (Enable Banking)
 
-- `applicationId`: `pt.jokasman.carteira`. Não o alteres para futuras atualizações.
-- APK atual: versão `1.2.5` (versionCode `8`), pacote `pt.jokasman.carteira`, criado pelo run GitHub Actions `42508618351` a partir do commit `e9bf39a96f6fc02370c5cf8f4f963377cb61b265` (artefacto `Carteira-APK`, disponível até 6 de fevereiro de 2027). Inclui a divisão de despesas e a liquidação por partes. A versão `1.2.4` (run `42505469468`) é anterior e não liquida partes individualmente. Ainda não foi confirmado o SHA-256 do `.apk` nem a cópia para **Carteira APKs**.
-- O certificado SHA-256 da assinatura (`43af88f1f82380dbc2d22205dbe44a8e8013dec2f2750ac1bfb995422708f83e`) coincide com o APK anterior; `applicationId` e assinatura estável foram mantidos.
-- SHA-256 do APK: `B66D8F413CA1B7DF7E62F0FA39E69E06F66C780B78778F49B5E2A42E85293138`. Guardado em **Ambiente de Trabalho/Carteira APKs**. Regra do utilizador: guardar aí todos os próximos APKs.
-- O build Android terminou com sucesso no run `42505469468`; o GitHub Pages foi publicado no run `42505469619` e serve a classificação em `https://jokasman.github.io/carteira/classificacao/`.
-- Ligação direta ao APK (sem zip): https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk (última versão do `main`); builds de outros branches em https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk. Enviar sempre esta ligação ao utilizador.
-- Versão 1.10.0 (versionCode 33) junta os Fundos com o relatório PDF e a partilha por WhatsApp (antes só no branch `claude/intelligent-gates-0tv4f0`, versão 1.9.2).
-- Para futuros APKs: fazer push autorizado para `main`, esperar pelo workflow **Build Android APK**, descarregar o artefacto `Carteira-APK`, confirmar package/signature e copiar o `.apk` para **Carteira APKs** no Ambiente de Trabalho. Não adicionar APKs ao Git.
+- **Ativa desde a 1.6.0** (15 de novembro de 2026). A decisão anterior, de 8 de novembro, de abandonar a Enable Banking foi revertida pelo utilizador; a integração com Firebase não existe.
+- Na app: `BankSync.kt` (chamadas ao Worker e token do dispositivo) e `BankDialog` em `MainActivity.kt` (Contas → ícone do banco num cartão de conta). A preparação e a importação da sincronização estão no `FinanceModel` (`prepareBankSync`), também em `MainActivity.kt`.
+- No Worker: `cloudflare/classification-api/src/bank.js`. Rotas `/api/bank/banks`, `/api/bank/start`, `/banco/callback`, `/api/bank/accounts`, `/api/bank/transactions` e `/api/bank/disconnect`. O consentimento dura 180 dias.
+- Proteções (dezembro de 2026):
+  - removidas as rotas públicas `/banco/configurar`, `/api/bank/key` e `/api/bank/status`. Sem autenticação nem limite, aceitavam substituir a chave privada por qualquer chave que a Enable Banking aceitasse (por exemplo, uma antiga), faziam chamadas à Enable Banking a pedido de qualquer pessoa e mostravam o estado da aplicação;
+  - limite diário por endereço de rede em cada rota (`BANK_RATE_LIMITS`: banks 30, start 10, accounts 200, transactions 200, disconnect 50), com hash diário do endereço na tabela `creation_rate_limits`;
+  - as autorizações por concluir (`bank_pending`) expiram ao fim de 1 hora e são apagadas no início de cada nova autorização;
+  - um dispositivo só consegue usar as contas que ele próprio autorizou.
+- Chave privada: só o secret `ENABLE_BANKING_PRIVATE_KEY`, gerado pelo workflow manual **Enable Banking keys**, que também publica o certificado público como artefacto durante 7 dias. Para rodar a chave, corre o workflow e carrega o certificado novo na Enable Banking. Se a D1 ainda tiver a cópia cifrada antiga (`bank_config`), o Worker usa-a enquanto decifrar com o secret atual; depois de uma rotação, passa a usar o secret.
+- As tabelas `bank_config`, `bank_pending` e `bank_sessions` são criadas em execução (`ensureSchema`) porque o token do deploy não tem permissão para migrações D1.
+- O Worker guarda por dispositivo (hash do token) a sessão, o banco, a lista de contas e a validade do consentimento. Os movimentos não ficam guardados no Worker.
+- Ainda por fazer: apagar sessões com o consentimento expirado (hoje só saem com **Desligar do banco**).
 
-## Fundos (1.12.0)
+## Fundos
 
 - Separador **Fundos** com grupos (como o DebtMate). Desde a 1.12.0 só existem **envios** entre fundos do mesmo grupo: quem recebe fica a dever a quem enviou. Não há valor real, entradas nem saídas; saldo = a receber − a pagar, pode ser negativo. Pedido explícito do utilizador.
 - Migração 14→15: dívidas (`EMPRESTIMO`) e pagamentos (`LIQUIDACAO`) passaram a `ENVIO` na mesma direção; entradas e saídas antigas ficaram marcadas como eliminadas; no histórico, as dívidas trocaram os nomes para quem enviou → quem recebeu.
 - Lógica em `Funds.kt`, base de dados em `FinanceDb.kt` (tabelas `fund_groups`, `funds`, `fund_operations`, `fund_audit`), ecrãs em `FundsUi.kt`, ações em `FundsModel.kt`, importação do DebtMate em `FundsImport.kt` (o DebtMate exporta grupo, entidades, dívidas, pagamentos e histórico).
 - Espelho no DebtMate (1.13.0): `MirrorSync.kt` envia um snapshot (`format: carteira-mirror`, versão 1) para `POST /api/mirror/snapshot` do backend DebtMate com a chave gerada em DebtMate → Carteira → Partilha. O DebtMate guarda-o em coleções próprias (`carteira_mirrors`, `carteira_snapshots`) e mostra-o só em consulta aos emails convidados (`/carteira`). Os orçamentos são calculados com as transações da conta em vigor, como no ecrã Orçamentos.
 
+## Testes e CI
+
+- App: `gradle testDebugUnitTest` (JUnit 4 e `org.json` real na JVM). Cobre os Fundos, a importação do DebtMate, a importação CSV, os ficheiros da classificação e os cálculos de saldos e orçamentos. Estes cálculos estão em `Budgets.kt`, fora de `MainActivity.kt`.
+- Worker: `npm test` em `cloudflare/classification-api` (Node 22, `node --test`, D1 simulada com `node:sqlite`, Enable Banking simulada).
+- Workflow **Testes** (`.github/workflows/tests.yml`) em cada push, em qualquer branch. **Build Android APK** corre `testReleaseUnitTest` antes de compilar; **Deploy classification Worker** corre `npm test` antes de publicar.
+- Os testes encontraram e corrigiram um erro: um pedido ou resposta de classificação com `requestId` vazio era aceite pela app. O Worker já o recusava.
+
+## Android e entrega de APK
+
+- `applicationId`: `pt.jokasman.carteira`. Não o alteres para futuras atualizações.
+- O workflow **Build Android APK** compila em cada push para `main` que altere a app, assina com a chave dos secrets e publica a release `vX.Y.Z` com ligação direta: https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk. Enviar sempre esta ligação ao utilizador. Numa execução manual noutro branch, publica a pré-release `teste` (https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk).
+- O certificado SHA-256 da assinatura é `43af88f1f82380dbc2d22205dbe44a8e8013dec2f2750ac1bfb995422708f83e` desde as primeiras versões; o workflow verifica a assinatura antes de publicar.
+- Regra do utilizador: guardar todos os APKs novos em **Ambiente de Trabalho/Carteira APKs**. Não adicionar APKs ao Git.
+
 ## Decisões e verificação
 
-- A importação bancária continua a usar CSV. O utilizador cancelou Enable Banking/Firebase e pediu para reverter essa integração; não retomar backend local nem cloud sem um pedido explícito.
-- Uma despesa pode ser guardada sem orçamento, editada e dividida sem associação obrigatória. Orçamentos continuam opcionais e podem ser associados depois.
-- A app permanece nativa Android, com dados locais e sem sincronização de contas. O remetente carrega o pedido e descarrega a resposta JSON; o classificador trabalha no link sem ficheiros.
-- O Worker é publicado automaticamente pelo workflow `.github/workflows/deploy-worker.yml` (push para `main` que altere `cloudflare/classification-api/` ou `docs/`, ou execução manual em Actions), com os secrets de repositório `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`. O workflow usa `wranglerVersion: "4"`; versões antigas do Wrangler não leem `wrangler.jsonc`. Última publicação com sucesso: run `42525358597` (8 de novembro de 2026, 21:28 UTC), a partir do commit `97104d7`, que inclui a validação de partes liquidadas.
-- O Worker e a D1 estão publicados na conta Cloudflare reclamada; o GitHub Pages serve a interface e chama a API do Worker. A migração D1 está aplicada.
-- O Wrangler local não está autenticado na conta Cloudflare; não é necessário para publicar, porque o deploy corre no GitHub Actions. A migração D1 não é aplicada pelo workflow e continua manual (`wrangler d1 migrations apply --remote`).
+- Os movimentos chegam pela ligação ao banco (Enable Banking) ou por CSV. Uma despesa pode ser guardada sem orçamento, editada e dividida sem associação obrigatória. Orçamentos continuam opcionais e podem ser associados depois.
+- A app permanece nativa Android, com dados locais e sem sincronização das contas da app. O remetente carrega o pedido e descarrega a resposta JSON; o classificador trabalha no link sem ficheiros.
+- O Worker é publicado automaticamente pelo workflow `.github/workflows/deploy-worker.yml` (push para `main` que altere `cloudflare/classification-api/` ou `docs/`, ou execução manual em Actions), com os secrets de repositório `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`. O workflow usa `wranglerVersion: "4"`; versões antigas do Wrangler não leem `wrangler.jsonc`.
+- O Worker e a D1 estão publicados na conta Cloudflare reclamada; o GitHub Pages serve a interface e chama a API do Worker. As migrações D1 (`migrations/`) não são aplicadas pelo workflow e continuam manuais (`wrangler d1 migrations apply --remote`); as tabelas do banco são criadas pelo próprio Worker.
+- O Wrangler local não está autenticado na conta Cloudflare; não é necessário para publicar, porque o deploy corre no GitHub Actions.
 - O GitHub Pages publica `docs/` a partir de `main`; `docs/classificacao/config.js` define a origem Worker da API.
 - A página e o Worker validam as escolhas e cada liquidação por igualdade exata em cêntimos; a página e a Carteira validam novamente as partes das despesas divididas antes de importar. O Worker aceita uma única resposta por tarefa.
-- Não foi feito um teste de ponta a ponta num telemóvel com movimentos reais ou WhatsApp nesta alteração.
 - No checkout de trabalho podem existir `.gradle/`, `app/build/` e `build/` não rastreados; não os adicionar ao Git.
 
 ## Prompt para continuar noutra conversa
 
-Continua o desenvolvimento da app Android Carteira neste repositório: https://github.com/jokasman/carteira. Lê primeiro `README.md` e `docs/estado-atual.md`; confirma a branch, o estado local e o `origin/main` antes de alterar. Mantém o `applicationId` `pt.jokasman.carteira` e a assinatura atual. A importação bancária continua por CSV; não retomes Enable Banking ou Firebase. A classificação partilhada usa GitHub Pages + API Cloudflare Worker/D1, com retenção de 30 dias: o remetente carrega o pedido JSON na página e envia o link; o classificador não troca ficheiros; o remetente abre o mesmo link e descarrega o JSON de resposta para importar. Só podem ser partilhados os movimentos explicitamente selecionados. No link, cada despesa pode ser dividida em duas partes com total exato e orçamento opcional por parte; parcelas sem orçamento podem ser liquidadas individualmente. A Carteira grava cada parcela como movimento normal, passível de nova divisão. O Worker Cloudflare e a D1 estão ativos na conta reclamada; o GitHub Pages serve a interface e chama a API. Se houver um APK novo, guarda-o em Ambiente de Trabalho/Carteira APKs e não adiciones APKs nem pastas de build ao Git.
+Continua o desenvolvimento da app Android Carteira neste repositório: https://github.com/jokasman/carteira. Lê primeiro `README.md` e `docs/estado-atual.md`; confirma a branch, o estado local e o `origin/main` antes de alterar. Mantém o `applicationId` `pt.jokasman.carteira` e a assinatura atual. Os movimentos chegam pela ligação ao banco via Enable Banking (Worker `cloudflare/classification-api/src/bank.js`, chave privada só como secret do Worker) ou por CSV. A classificação partilhada usa GitHub Pages + API Cloudflare Worker/D1, com retenção de 30 dias: o remetente carrega o pedido JSON na página e envia o link; o classificador não troca ficheiros; o remetente abre o mesmo link e descarrega o JSON de resposta para importar. Só podem ser partilhados os movimentos explicitamente selecionados. Antes de publicar, corre os testes (`gradle testDebugUnitTest` e `npm test` em `cloudflare/classification-api`) e acrescenta testes quando mudares lógica financeira. Se houver um APK novo, guarda-o em Ambiente de Trabalho/Carteira APKs e não adiciones APKs nem pastas de build ao Git.

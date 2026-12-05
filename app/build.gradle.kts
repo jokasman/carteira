@@ -15,8 +15,8 @@ android {
         applicationId = "pt.jokasman.carteira"
         minSdk = 26
         targetSdk = 35
-        versionCode = 44
-        versionName = "1.18.0"
+        versionCode = 45
+        versionName = "1.18.1"
     }
     buildFeatures { compose = true }
     lint {
@@ -71,4 +71,8 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    // Testes locais (JVM) da lógica financeira: gradle testDebugUnitTest.
+    // O org.json real substitui as versões vazias do android.jar, que só existem para compilar.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

@@ -1792,19 +1792,6 @@ private fun budgetTypeBackground(type:String)=when(type){BudgetType.PAGAR->Color
     }
 }
 
-internal fun movementSearchKey(value:String)=
-    java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"),"").lowercase(Locale("pt","PT")).trim()
-
-internal fun keywordBudgetFor(title:String,keywords:List<BudgetKeyword>,allowed:(Long)->Boolean):Long? {
-    val key=normalizeMovementKey(title)
-    if(key.isBlank())return null
-    return keywords.mapNotNull{k->
-        val nk=normalizeMovementKey(k.keyword)
-        if(nk.isNotBlank()&&key.contains(nk)&&allowed(k.budgetId)) k to nk.length else null
-    }.maxByOrNull{it.second}?.first?.budgetId
-}
-
-internal fun budgetVisibleInMonth(budget:Budget,monthStart:Long):Boolean = budget.archivedFromMonth?.let{monthStart<it}?:true
 
 private fun settlementIncomeCanBeRequested(income:FinanceTransaction,transactions:List<FinanceTransaction>):Boolean{
     if(income.kind!="Receita"||!income.amount.isFinite()||kotlin.math.abs(income.amount)<0.01)return false
@@ -1834,13 +1821,6 @@ private fun visibleSortedBudgets(
     }
 }
 
-private fun budgetTransactions(budget:Budget,tx:List<FinanceTransaction>,monthStart:Long):List<FinanceTransaction> = tx.filter { t ->
-    t.kind=="Despesa" && currentMonthStart(t.date)==monthStart && t.budgetId==budget.id
-}
-private fun budgetSpent(budget:Budget,tx:List<FinanceTransaction>,monthStart:Long):Double = moneySum(budgetTransactions(budget,tx,monthStart).filter{it.active}.map{it.amount})
-private fun budgetLimitFor(budget:Budget,periods:List<BudgetPeriod>,monthStart:Long):Double = periods
-    .filter{it.budgetId==budget.id&&it.monthStart<=monthStart}
-    .maxByOrNull{it.monthStart}?.limitAmount?:budget.limitAmount
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun TransactionRow(
@@ -2424,11 +2404,6 @@ private data class BudgetLimitTarget(val budgetId:Long,val monthStart:Long,val c
     }){Text("Guardar",color=Green,fontWeight=FontWeight.Bold)}},dismissButton={TextButton(onClick=close){Text("Cancelar",color=Muted)}})
 }
 
-private fun currentMonthStart(timestamp:Long=System.currentTimeMillis()):Long = Calendar.getInstance().apply {
-    timeInMillis=timestamp
-    set(Calendar.DAY_OF_MONTH,1)
-    set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)
-}.timeInMillis
 private fun monthEndDay(monthStart:Long):Long = Calendar.getInstance().apply {
     timeInMillis=monthStart
     add(Calendar.MONTH,1)
@@ -2463,10 +2438,4 @@ private fun shiftMonth(monthStart:Long,offset:Int):Long = Calendar.getInstance()
 }.timeInMillis
 private fun monthLabel(monthStart:Long):String = SimpleDateFormat("MMMM yyyy",Locale("pt","PT")).format(Date(monthStart)).replaceFirstChar { it.titlecase(Locale("pt","PT")) }
 
-private fun accountBalance(a:Account,tx:List<FinanceTransaction>):Double {
-    val amounts = mutableListOf(a.openingBalance)
-    tx.filter{it.active}.forEach { t -> when { t.kind=="Ajuste" && t.accountId==a.id -> amounts.add(t.amount); t.kind=="Receita" && t.accountId==a.id -> amounts.add(t.amount); t.kind=="Despesa" && t.accountId==a.id -> amounts.add(-t.amount); t.kind=="Transferência" && t.accountId==a.id -> amounts.add(-t.amount); t.kind=="Transferência" && t.toAccountId==a.id -> amounts.add(t.amount); else -> Unit } }
-    return moneySum(amounts)
-}
-private fun moneySum(values:Iterable<Double>):Double = values.filter{it.isFinite()}.fold(BigDecimal.ZERO){sum,value->sum.add(BigDecimal.valueOf(value))}.setScale(2,RoundingMode.HALF_UP).toDouble()
 private fun money(value:Double):String = NumberFormat.getCurrencyInstance(Locale("pt","PT")).format(value)

@@ -371,6 +371,6 @@ private fun classificationRequestsDirectory(context: Context): File =
 
 private fun canonicalRequestId(value: String): String {
     val canonical = try { UUID.fromString(value).toString() } catch (_: IllegalArgumentException) { "" }
-    require(canonical == value.lowercase()) { "O identificador do pedido é inválido." }
+    require(canonical.isNotEmpty() && canonical == value.lowercase()) { "O identificador do pedido é inválido." }
     return canonical
 }
