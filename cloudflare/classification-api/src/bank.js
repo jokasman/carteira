@@ -1,7 +1,14 @@
 // Ligação ao banco através da Enable Banking (PSD2, só leitura).
-// A chave privada fica nos segredos do Worker ou cifrada na D1; nunca é devolvida.
+// A chave privada vem do secret ENABLE_BANKING_PRIVATE_KEY (gerado pelo workflow enable-banking-keys.yml).
+// Bases de dados antigas podem ter ainda uma cópia cifrada na D1 (enviada pela antiga página /banco/configurar).
+// A chave nunca é devolvida e não há nenhuma rota pública para a substituir.
 const EB_API = "https://api.enablebanking.com";
 const CONSENT_DAYS = 180;
+const PENDING_LIFETIME_MS = 60 * 60 * 1000;
+
+// Pedidos por endereço de rede e por dia, em cada rota (contados como hash diário, sem guardar o IP).
+// A app faz poucos pedidos: estes limites só travam abusos, que gastariam a quota da aplicação Enable Banking.
+export const BANK_RATE_LIMITS = { banks: 30, start: 10, accounts: 200, transactions: 200, disconnect: 50 };
 
 const enc = new TextEncoder();
 
@@ -75,7 +82,8 @@ async function storageKey(env) {
   const digest = await crypto.subtle.digest("SHA-256", enc.encode("carteira-bank-storage:" + env.ENABLE_BANKING_PRIVATE_KEY));
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
-async function encryptText(env, text) {
+// Só usada nos testes (cópias antigas da chave na D1 foram gravadas assim).
+export async function encryptText(env, text) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await storageKey(env), enc.encode(text));
   return bytesToB64(iv) + "." + bytesToB64(new Uint8Array(data));
@@ -85,9 +93,17 @@ async function decryptText(env, value) {
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(iv) }, await storageKey(env), b64ToBytes(data));
   return new TextDecoder().decode(plain);
 }
-async function currentPem(env) {
+export async function currentPem(env) {
   const row = await env.DB.prepare("SELECT value FROM bank_config WHERE name = 'private_key'").first();
-  if (row) return decryptText(env, row.value);
+  if (row && env.ENABLE_BANKING_PRIVATE_KEY) {
+    // A cópia na D1 está cifrada com uma chave derivada do secret. Se o secret foi substituído
+    // (chave nova gerada pelo workflow), a cópia antiga já não decifra e passa a valer o secret.
+    try {
+      return await decryptText(env, row.value);
+    } catch (_) {
+      // segue para o secret
+    }
+  }
   if (env.ENABLE_BANKING_PRIVATE_KEY) return env.ENABLE_BANKING_PRIVATE_KEY;
   throw bad("O serviço do banco ainda não está configurado.", 503);
 }
@@ -129,41 +145,26 @@ async function readBody(request) {
   try { return JSON.parse(text || "{}"); } catch (_) { throw bad("JSON inválido."); }
 }
 
-// ---- páginas ----
-function setupPage(env) {
-  return html(`<h1>Configurar ligação ao banco</h1>
-<p>Escolhe o ficheiro <b>.pem</b> que a Enable Banking descarregou quando registaste a aplicação. A chave fica guardada de forma cifrada no serviço e não volta a ser mostrada.</p>
-<p><input type="file" id="f" accept=".pem,.key,.txt,application/x-pem-file,text/plain"></p>
-<p><button id="b">Enviar chave</button></p>
-<p id="s"></p>
-<script>
-document.getElementById('b').onclick=async()=>{const s=document.getElementById('s');const f=document.getElementById('f').files[0];if(!f){s.textContent='Escolhe primeiro o ficheiro.';return}
-s.textContent='A verificar…';try{const r=await fetch('/api/bank/key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pem:await f.text()})});const j=await r.json();
-s.className=r.ok?'ok':'err';s.textContent=r.ok?'Chave aceite e verificada junto da Enable Banking. Podes fechar esta página.':(j.error||'Erro.')}catch(e){s.className='err';s.textContent='Não foi possível enviar.'}}
-</script>`);
+async function enforceRateLimit(request, env, bucket) {
+  const limit = BANK_RATE_LIMITS[bucket];
+  const source = request.headers.get("CF-Connecting-IP") || "unknown";
+  const day = Math.floor(Date.now() / 86400000);
+  // Mesma tabela do limite da classificação; a chave inclui a rota, por isso os contadores são separados.
+  const key = await sha256Hex(`carteira-bank-rate:${bucket}:${day}:${source}`);
+  await env.DB.prepare(
+    `INSERT INTO creation_rate_limits (ip_hash, day_number, count) VALUES (?, ?, 1)
+     ON CONFLICT (ip_hash, day_number) DO UPDATE SET count = count + 1`
+  ).bind(key, day).run();
+  const row = await env.DB.prepare("SELECT count FROM creation_rate_limits WHERE ip_hash = ? AND day_number = ?").bind(key, day).first();
+  if (row && row.count > limit) throw bad("Foram feitos demasiados pedidos ao serviço do banco. Tenta novamente amanhã.", 429);
 }
+
+// ---- páginas ----
 function callbackPage(ok, message) {
   return html(`<h1>${ok ? "Banco ligado" : "Ligação não concluída"}</h1><p class="${ok ? "ok" : "err"}">${escapeHtml(message)}</p><p>Volta à app Carteira e toca em <b>Sincronizar</b>.</p>`, ok ? 200 : 400);
 }
 
 // ---- operações ----
-async function saveKey(request, env) {
-  const body = await readBody(request);
-  const pem = String(body.pem || "");
-  pemToPkcs8(pem);
-  await ebFetch(env, "/application", { method: "GET" }, pem);
-  await env.DB.prepare("INSERT INTO bank_config(name, value) VALUES ('private_key', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")
-    .bind(await encryptText(env, pem)).run();
-  return json({ ok: true });
-}
-async function status(env) {
-  try {
-    const app = await ebFetch(env, "/application", { method: "GET" });
-    return json({ configured: true, active: app && app.active, name: app && app.name });
-  } catch (e) {
-    return json({ configured: false, error: e.message });
-  }
-}
 async function listBanks(url, env) {
   const country = (url.searchParams.get("country") || "PT").toUpperCase().slice(0, 2);
   const data = await ebFetch(env, "/aspsps?country=" + encodeURIComponent(country) + "&psu_type=personal", { method: "GET" });
@@ -176,6 +177,8 @@ async function start(request, env) {
   const aspsp = String(body.aspsp || "").trim();
   const country = String(body.country || "PT").toUpperCase().slice(0, 2);
   if (!aspsp || aspsp.length > 200) throw bad("Escolhe o banco.");
+  // Ligações começadas e nunca concluídas (o callback só aceita pedidos com menos de 1 hora).
+  await env.DB.prepare("DELETE FROM bank_pending WHERE created_at < ?").bind(Date.now() - PENDING_LIFETIME_MS).run();
   const state = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const validUntil = new Date(Date.now() + CONSENT_DAYS * 86400000).toISOString();
   const auth = await ebFetch(env, "/auth", {
@@ -190,7 +193,7 @@ async function callback(url, env) {
   const code = url.searchParams.get("code");
   const error = url.searchParams.get("error_description") || url.searchParams.get("error");
   const pending = state ? await env.DB.prepare("SELECT device_hash, aspsp, created_at FROM bank_pending WHERE state = ?").bind(state).first() : null;
-  if (!pending || Date.now() - pending.created_at > 3600000) return callbackPage(false, "Este pedido de ligação expirou ou não é reconhecido. Começa de novo na app.");
+  if (!pending || Date.now() - pending.created_at > PENDING_LIFETIME_MS) return callbackPage(false, "Este pedido de ligação expirou ou não é reconhecido. Começa de novo na app.");
   await env.DB.prepare("DELETE FROM bank_pending WHERE state = ?").bind(state).run();
   if (!code) return callbackPage(false, "O banco não autorizou o acesso" + (error ? ": " + error : "."));
   const session = await ebFetch(env, "/sessions", { method: "POST", body: JSON.stringify({ code }) });
@@ -310,17 +313,21 @@ async function ensureSchema(env) {
 export async function handleBank(request, env, url) {
   try {
     await ensureSchema(env);
-    if (url.pathname === "/banco/configurar" && request.method === "GET") return setupPage(env);
+    // A chave privada só se muda pelo secret do Worker: as antigas /banco/configurar, /api/bank/key
+    // e /api/bank/status (que eram públicas) foram removidas.
     if (url.pathname === "/banco/callback" && request.method === "GET") return await callback(url, env);
-    if (url.pathname === "/api/bank/status" && request.method === "GET") return await status(env);
-    if (url.pathname === "/api/bank/banks" && request.method === "GET") return await listBanks(url, env);
-    if (request.method !== "POST") return json({ error: "Método não permitido." }, 405);
-    if (url.pathname === "/api/bank/key") return await saveKey(request, env);
-    if (url.pathname === "/api/bank/start") return await start(request, env);
-    if (url.pathname === "/api/bank/accounts") return await accounts(request, env);
-    if (url.pathname === "/api/bank/transactions") return await transactions(request, env);
-    if (url.pathname === "/api/bank/disconnect") return await disconnect(request, env);
-    return json({ error: "Operação desconhecida." }, 404);
+    const route = {
+      "/api/bank/banks": ["GET", "banks", () => listBanks(url, env)],
+      "/api/bank/start": ["POST", "start", () => start(request, env)],
+      "/api/bank/accounts": ["POST", "accounts", () => accounts(request, env)],
+      "/api/bank/transactions": ["POST", "transactions", () => transactions(request, env)],
+      "/api/bank/disconnect": ["POST", "disconnect", () => disconnect(request, env)]
+    }[url.pathname];
+    if (!route) return json({ error: "Operação desconhecida." }, 404);
+    const [method, bucket, handler] = route;
+    if (request.method !== method) return json({ error: "Método não permitido." }, 405);
+    await enforceRateLimit(request, env, bucket);
+    return await handler();
   } catch (error) {
     const status = Number.isInteger(error.status) ? error.status : 500;
     if (url.pathname.startsWith("/banco/")) return callbackPage(false, status === 500 ? "Ocorreu um erro inesperado." : error.message);

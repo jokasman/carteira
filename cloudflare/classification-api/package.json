@@ -1,0 +1,9 @@
+{
+  "name": "carteira-classificacao",
+  "private": true,
+  "type": "module",
+  "description": "Worker Cloudflare da Carteira: classificação partilhada e ligação ao banco",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
