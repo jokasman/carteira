@@ -1,0 +1,58 @@
+name: Testes
+
+# Corre em todos os branches. Não publica nada: os workflows de APK e do Worker voltam a correr os testes antes de publicar.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App Android (JUnit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Testes da lógica financeira
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Guardar relatório dos testes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-testes-app
+          path: app/build/reports/tests/
+
+  worker:
+    name: Worker Cloudflare (node --test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare/classification-api
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Testes do Worker
+        run: npm test

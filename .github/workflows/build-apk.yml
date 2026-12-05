@@ -47,6 +47,9 @@ jobs:
             echo "CARTEIRA_KEYSTORE_PASSWORD=$CARTEIRA_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           fi
 
+      - name: Run unit tests
+        run: gradle --no-daemon testReleaseUnitTest
+
       - name: Build release APK
         run: gradle --no-daemon assembleRelease
 
