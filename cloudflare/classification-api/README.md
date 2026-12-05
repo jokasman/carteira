@@ -31,9 +31,36 @@ Não publiques um `database_id` de exemplo. O endereço da aplicação não é s
 
 As chamadas não guardam o token na query string. A página coloca-o apenas no fragmento do link, que não é enviado numa navegação HTTP normal.
 
+## Ligação ao banco (Enable Banking)
+
+O mesmo Worker serve a ligação ao banco da app (`src/bank.js`). A app chama estas rotas sem `Origin`; a autenticação é o `deviceToken` (43 carateres base64url, gerado e guardado cifrado no telemóvel), que o Worker só guarda como hash SHA-256.
+
+| Rota | Limite por endereço de rede e por dia |
+|---|---|
+| `GET /api/bank/banks?country=PT` | 30 |
+| `POST /api/bank/start` (inicia a autorização e devolve o link do banco) | 10 |
+| `GET /banco/callback` (regresso do banco; só aceita um `state` criado há menos de 1 hora) | — |
+| `POST /api/bank/accounts` | 200 |
+| `POST /api/bank/transactions` | 200 |
+| `POST /api/bank/disconnect` (revoga o consentimento e apaga a sessão) | 50 |
+
+- Os limites estão em `BANK_RATE_LIMITS` e usam a tabela `creation_rate_limits` com um hash diário do endereço, como a classificação. Acima do limite, a resposta é `429`.
+- Um dispositivo só vê, sincroniza e desliga as contas que ele próprio autorizou: pedir movimentos de outra conta dá `403`, e desligar uma conta de outro dispositivo não faz nada.
+- As tabelas `bank_config`, `bank_pending` e `bank_sessions` são criadas pelo próprio Worker na primeira chamada (o token do deploy não tem permissão para migrações D1).
+- A chave privada da aplicação Enable Banking (`ENABLE_BANKING_APP_ID` em `wrangler.jsonc`) é o secret `ENABLE_BANKING_PRIVATE_KEY`. Para a criar ou rodar, corre o workflow **Enable Banking keys** e carrega o certificado público (artefacto `Enable-Banking-certificado`) na Enable Banking. As antigas rotas `/banco/configurar`, `/api/bank/key` e `/api/bank/status` foram removidas (eram públicas e sem limite). Uma cópia cifrada antiga em `bank_config` continua a ser usada enquanto decifrar com o secret atual; depois de uma rotação, o Worker passa a usar o secret.
+
+## Testes
+
+```bash
+cd cloudflare/classification-api
+npm test   # node --test, Node 22 ou mais recente; sem dependências
+```
+
+Os testes (`test/`) correm o Worker com uma D1 simulada sobre `node:sqlite`, que aplica as migrações de `migrations/`, e com a Enable Banking substituída por um `fetch` falso. As assinaturas JWT são verificadas com `node:crypto`. Correm no workflow **Testes** e antes de cada deploy.
+
 ## Publicação automática
 
-O workflow `.github/workflows/deploy-worker.yml` publica o Worker em cada push para `main` que altere esta pasta ou `docs/`, e pode ser executado manualmente em **Actions → Deploy classification Worker → Run workflow**.
+O workflow `.github/workflows/deploy-worker.yml` publica o Worker em cada push para `main` que altere esta pasta ou `docs/`, e pode ser executado manualmente em **Actions → Deploy classification Worker → Run workflow**. Antes do deploy corre `npm test`; se algum teste falhar, não publica.
 
 - Requer os secrets de repositório `CLOUDFLARE_API_TOKEN` (modelo **Edit Cloudflare Workers**, limitado à conta do Worker) e `CLOUDFLARE_ACCOUNT_ID`. Nunca os guardar no repositório.
 - Usa `wranglerVersion: "4"`. Com o Wrangler 3.x, o deploy falha com `Missing entry-point`, porque essa versão não lê `wrangler.jsonc`.
