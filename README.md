@@ -18,6 +18,8 @@ Aplicação nativa Android de finanças pessoais, construída com Kotlin, Jetpac
 - Envio de movimentos selecionados para classificação e liquidação por outra pessoa.
 - Interface em português e valores em euros.
 - Fundos: dinheiro posto de parte para um fim (ex.: manutenção do carro), com saldo próprio, separado dos movimentos do banco.
+- Cópia de segurança (**Contas** → ⋮): guarda todos os dados num ficheiro e restaura-os, para reinstalar a app ou mudar de telemóvel. Ver [Cópia de segurança](#cópia-de-segurança).
+- Duas versões: a **principal** e a **independente**, para outras pessoas, que se liga ao banco com a aplicação Enable Banking da própria pessoa. Ver [Versão independente](#versão-independente).
 
 ## Fundos
 
@@ -50,6 +52,17 @@ Em **Contas**, o ícone do banco num cartão de conta abre a ligação ao banco 
 
 A importação por CSV continua disponível para quem não quiser ligar o banco.
 
+### Ligação direta (aplicação Enable Banking própria)
+
+Em vez do Worker, a app pode falar diretamente com a Enable Banking através de uma aplicação Enable Banking da própria pessoa (gratuita, em modo restrito: só lê as contas ligadas no Control Panel dela). É o único modo da versão independente; na principal, ativa-se na janela do banco com **Usar a minha própria aplicação Enable Banking**.
+
+- A chave RSA é criada no Android Keystore (`DirectBank.kt`) e nunca sai do telemóvel. A app mostra o certificado (`carteira-enable-banking.pem`), que se carrega ao registar a aplicação na Enable Banking, e guarda o ID da aplicação.
+- A app assina os JWT e faz os pedidos à Enable Banking (`EnableBanking.kt`, com as mesmas regras do Worker). Os movimentos não passam por nenhum servidor da Carteira.
+- O banco volta para a página estática `docs/ligacao-banco/` (`https://jokasman.github.io/carteira/ligacao-banco/`, a registar nos *Allowed redirect URLs*), que só mostra o botão **Voltar à Carteira**. O prefixo do `state` (`p-` ou `i-`) diz para que versão da app voltar. A app só aceita o `state` do pedido que ela própria começou há menos de 1 hora, e uma única vez.
+- As sessões ficam nas preferências da app (fora das cópias de segurança). Cada modo tem as suas ligações de contas: mudar de modo não apaga as do outro.
+- **A minha aplicação Enable Banking → Esquecer esta aplicação** revoga as sessões e apaga o ID; na principal, a app volta ao Worker.
+- Sem o endereço IP do telemóvel, os pedidos contam como acessos sem o titular presente: alguns bancos limitam-nos a 4 por dia.
+
 ### Segurança da ligação ao banco
 
 - A app identifica-se com um token aleatório do dispositivo, cifrado com o Android Keystore e excluído das cópias de segurança. O Worker guarda apenas o hash desse token.
@@ -60,6 +73,24 @@ A importação por CSV continua disponível para quem não quiser ligar o banco.
 - A ligação só fica concluída no telemóvel que a começou. O Worker não troca o código de autorização quando o banco volta: entrega-o à app desse telemóvel (link `pt.jokasman.carteira://banco`), que o envia com o seu identificador. Assim, um link de autorização enviado por outra pessoa não lhe dá acesso ao teu banco.
 - As sessões com o consentimento expirado são apagadas automaticamente.
 - Espelho no DebtMate: antes de ligar, a app mostra o servidor para onde vão os dados e pede confirmação; recusa endereços enganadores (com utilizador ou parâmetros).
+
+## Versão independente
+
+Para instalar a Carteira no telemóvel de outra pessoa sem que os dados bancários dela passem pelo Worker deste repositório: `Carteira-independente.apk` (https://github.com/jokasman/carteira/releases/latest/download/Carteira-independente.apk). Guia passo a passo: [docs/versao-independente.md](docs/versao-independente.md).
+
+- É o mesmo código com outro `applicationId` (`pt.jokasman.carteira.independente`, *product flavor* `independente` com `BuildConfig.INDEPENDENTE = true`). Pode estar instalada ao lado da principal e uma nunca atualiza a outra.
+- O banco usa sempre a ligação direta; o código do servidor do banco nunca é chamado.
+- É assinada com a mesma chave da principal. Não se atualiza sozinha: só quando a pessoa instala uma versão nova.
+- As ações opcionais que enviam dados para fora (pedido de classificação, espelho no DebtMate) funcionam como na principal e só são usadas se a pessoa as escolher.
+
+## Cópia de segurança
+
+Em **Contas** → ⋮: **Guardar cópia de todos os dados** grava o ficheiro da base de dados (`carteira-copia-AAAA-MM-DD.db`) onde a pessoa escolher; **Restaurar uma cópia** substitui todos os dados pelos da cópia e reinicia a app (`Backup.kt`).
+
+- Antes de restaurar, a cópia é verificada (cabeçalho SQLite, versão da base de dados, tabelas da Carteira) e a app mostra quantas contas e movimentos tem. Cópias de versões antigas são migradas ao abrir; de versões mais recentes são recusadas (`BackupFormat.kt`).
+- Os dados atuais só são apagados depois de a cópia estar no lugar; se algo falhar, voltam.
+- O ficheiro não é cifrado e tem todos os dados: guardar num sítio seguro.
+- A ligação ao banco não vai na cópia (fica nas preferências e no Keystore): num telemóvel novo, liga-se o banco outra vez.
 
 ## Classificar movimentos com outra pessoa
 
@@ -83,13 +114,15 @@ Abra esta pasta no Android Studio, aguarde a sincronização do Gradle e execute
 
 ## Testes
 
-- **App** (JUnit, corre na JVM sem telemóvel): `gradle testDebugUnitTest`. Os testes estão em `app/src/test/java/pt/carteira/app/`:
+- **App** (JUnit, corre na JVM sem telemóvel): `gradle testPrincipalDebugUnitTest testIndependenteDebugUnitTest`. Os testes estão em `app/src/test/java/pt/carteira/app/`:
   - `FundsTest`: saldos, compensação entre pares, modo simplificado, validação e histórico dos envios;
   - `DebtMateImportTest`: leitura do ficheiro do DebtMate, saldos iguais aos do DebtMate e reimportação sem duplicados;
   - `BankCsvImportTest`: colunas, codificações, datas, valores e linhas repetidas dos extratos CSV;
   - `ClassificationJsonTest`: pedidos e respostas da classificação partilhada;
   - `BudgetsTest`: saldo das contas, somas ao cêntimo, gasto e limite dos orçamentos por mês.
-  - `ExternalLinksTest`: regresso do banco à app e código de ligação do espelho (servidor mostrado, endereços enganadores recusados).
+  - `ExternalLinksTest`: regresso do banco à app (esquema de cada versão) e código de ligação do espelho (servidor mostrado, endereços enganadores recusados);
+  - `EnableBankingTest`: ligação direta (JWT verificado com uma chave RSA, pedidos, sessões, conversão dos movimentos como no Worker, páginas e erros);
+  - `BackupFormatTest`: validação das cópias de segurança.
   
   Os cálculos de saldos e orçamentos estão em `Budgets.kt`, fora da interface, para poderem ser testados.
 - **Worker** (Node 22, sem dependências): `npm test` em `cloudflare/classification-api/`. Simula a D1 com `node:sqlite` (aplicando as migrações) e a Enable Banking com um `fetch` falso. Cobre a classificação partilhada (validação, tokens, expiração, limite diário) e a ligação ao banco (fluxo completo, isolamento entre dispositivos, limites, chave privada).
@@ -97,9 +130,9 @@ Abra esta pasta no Android Studio, aguarde a sincronização do Gradle e execute
 
 ## APK e instalação
 
-O `applicationId` atual é `pt.jokasman.carteira`. Mantém este identificador para que o Android reconheça novas versões como atualizações da mesma app. A instalação antiga com `pt.carteira.app` continua separada e os dados locais não migram automaticamente.
+O `applicationId` da versão principal é `pt.jokasman.carteira` (o da independente é `pt.jokasman.carteira.independente`). Mantém estes identificadores para que o Android reconheça novas versões como atualizações da mesma app. A instalação antiga com `pt.carteira.app` continua separada e os dados locais não migram automaticamente.
 
-O workflow **Build Android APK** compila quando um push para `main` altera a app ou a configuração Gradle, assina com a chave guardada em GitHub Secrets e publica o artefacto `Carteira-APK` quando o build tem sucesso. Se os secrets não estiverem disponíveis, o workflow não publica o APK. Cada build também publica o APK numa release do GitHub com ligação direta ao ficheiro `.apk`: no `main`, a release `vX.Y.Z` (a mais recente está sempre em https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk); numa execução manual noutro branch, a pré-release `teste` (https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk). O repositório é público, por isso estes APKs ficam públicos. Nunca guardar a chave ou a palavra-passe no repositório. Os APKs não devem ser adicionados ao Git.
+O workflow **Build Android APK** compila quando um push para `main` altera a app ou a configuração Gradle, assina com a chave guardada em GitHub Secrets e publica o artefacto `Carteira-APK` (as duas versões) quando o build tem sucesso. Se os secrets não estiverem disponíveis, o workflow não publica o APK. Cada build também publica o APK numa release do GitHub com ligação direta ao ficheiro `.apk`: no `main`, a release `vX.Y.Z` (a mais recente está sempre em https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk e https://github.com/jokasman/carteira/releases/latest/download/Carteira-independente.apk); numa execução manual noutro branch, a pré-release `teste` (https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk e `…/teste/Carteira-independente.apk`). O repositório é público, por isso estes APKs ficam públicos. Nunca guardar a chave ou a palavra-passe no repositório. Os APKs não devem ser adicionados ao Git.
 
 ## Estado e decisões
 
