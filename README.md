@@ -136,6 +136,6 @@ O workflow **Build Android APK** compila quando um push para `main` altera a app
 
 ## Estado e decisões
 
-Para o estado atual, os resultados de build e as instruções de continuidade, consulta [docs/estado-atual.md](docs/estado-atual.md). Os movimentos chegam por duas vias: a ligação ao banco via Enable Banking (ativa desde a versão 1.6.0) e a importação de extratos CSV. A antiga ideia de usar Firebase foi abandonada.
+Para o estado atual, os resultados de build e as instruções de continuidade, consulta [docs/estado-atual.md](docs/estado-atual.md). Para agentes de IA (mapa dos ficheiros, regras e testes): [CLAUDE.md](CLAUDE.md), também disponível como `AGENTS.md`. Os movimentos chegam por duas vias: a ligação ao banco via Enable Banking (ativa desde a versão 1.6.0) e a importação de extratos CSV. A antiga ideia de usar Firebase foi abandonada.
 
 Os movimentos e as contas continuam no dispositivo. A classificação envia apenas os movimentos selecionados para armazenamento temporário na Cloudflare e não dá acesso à base de dados local nem às contas bancárias. A ligação ao banco é só de leitura e cada pessoa autoriza-a no site do próprio banco.
