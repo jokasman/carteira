@@ -5,7 +5,8 @@
 <p>A Carteira é uma aplicação pessoal de controlo financeiro, usada apenas pelo seu titular.</p>
 <ul>
 <li>Os movimentos bancários são obtidos com o consentimento explícito do titular da conta, através da Enable Banking, e guardados no dispositivo do titular.</li>
-<li>O serviço intermédio (Cloudflare Worker) guarda apenas o identificador da sessão autorizada, necessário para pedir os movimentos, e não os partilha com terceiros.</li>
+<li>Na versão principal, o serviço intermédio (Cloudflare Worker) guarda apenas o identificador da sessão autorizada, necessário para pedir os movimentos, e não os partilha com terceiros.</li>
+<li>Na versão independente, e na principal quando configurada com uma aplicação Enable Banking própria, não há serviço intermédio: a app liga-se diretamente à Enable Banking com a aplicação Enable Banking do próprio titular, e a chave privada fica guardada só no telemóvel (Android Keystore). A página de regresso do banco é estática e não guarda nada.</li>
 <li>Os dados não são vendidos, cedidos nem usados para publicidade.</li>
 <li>O titular pode revogar o acesso a qualquer momento no banco ou na aplicação.</li>
 </ul></body></html>

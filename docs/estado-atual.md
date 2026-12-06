@@ -1,6 +1,6 @@
 # Estado atual da Carteira
 
-Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.1** (versionCode 45), na release `v1.18.1`. No código: **1.18.2** (versionCode 46), com a ligação ao banco concluída só no telemóvel que a começou; é publicada quando chegar ao `main`.
+Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.2** (versionCode 46), na release `v1.18.2`. No código: **1.19.0** (versionCode 47), com a ligação direta à Enable Banking, a versão independente e a cópia de segurança; é publicada quando chegar ao `main`.
 
 ## Repositório e publicação
 
@@ -9,6 +9,8 @@ Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.1** (vers
 - A página estática vive em `docs/classificacao/index.html`.
 - As ligações antigas com pedidos/respostas embutidos são mantidas em `docs/classificacao/legacy.html` para não interromper classificações já partilhadas.
 - `docs/privacidade.html` e `docs/termos.html` são as páginas públicas usadas no registo da aplicação na Enable Banking.
+- `docs/ligacao-banco/index.html` é a página de regresso do banco na ligação direta (estática, sem recursos externos, com CSP que só deixa correr o próprio script, identificado pelo hash). Se o script mudar, atualizar o hash `sha256-…` na CSP.
+- `docs/versao-independente.md` é o guia para instalar a versão independente no telemóvel de outra pessoa.
 
 ## O que mudou desde a 1.2.5
 
@@ -27,6 +29,7 @@ Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.1** (vers
 - 1.18.0: relatório PDF para comparar dois meses.
 - 1.18.1: sem mudanças visíveis; cálculos de saldos e orçamentos em `Budgets.kt`, testes automáticos e recusa de pedidos de classificação com `requestId` vazio.
 - 1.18.2: a ligação ao banco termina com o botão **Voltar à Carteira** e só fica concluída no telemóvel que a começou; o espelho no DebtMate mostra o servidor e pede confirmação antes de ligar.
+- 1.19.0: **ligação direta** à Enable Banking com uma aplicação Enable Banking própria (chave no Android Keystore, sem o Worker); **versão independente** (`Carteira-independente.apk`, `pt.jokasman.carteira.independente`) para outras pessoas, que usa sempre a ligação direta; **cópia de segurança** de todos os dados (guardar e restaurar). A base de dados não mudou (v17).
 
 ## Fluxo de classificação e liquidação
 
@@ -51,6 +54,8 @@ Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.1** (vers
 
 - **Ativa desde a 1.6.0** (15 de novembro de 2026). A decisão anterior, de 8 de novembro, de abandonar a Enable Banking foi revertida pelo utilizador; a integração com Firebase não existe.
 - Na app: `BankSync.kt` (chamadas ao Worker e token do dispositivo) e `BankDialog` em `MainActivity.kt` (Contas → ícone do banco num cartão de conta). A preparação e a importação da sincronização estão no `FinanceModel` (`prepareBankSync`), também em `MainActivity.kt`.
+- Dois modos (desde a 1.19.0), escolhidos em `bankService()` (`BankSync.kt`): **servidor** (Worker, versão principal por omissão) e **direto** (`DirectBank.kt` + `EnableBanking.kt`): a app fala com a Enable Banking através da aplicação Enable Banking da própria pessoa, com a chave RSA no Android Keystore e o certificado carregado por ela na Enable Banking. O banco volta para `docs/ligacao-banco/`, que devolve o código à app (`<applicationId>://banco`); o prefixo do `state` (`p-`/`i-`) escolhe a versão. A versão independente usa sempre o modo direto; a principal passa a usá-lo depois de guardar o ID de uma aplicação (janela do banco → **Usar a minha própria aplicação Enable Banking**). As ligações das contas são guardadas por modo (`bank_link_…` e `bank_direct_link_…`).
+- Modo direto: os pedidos não levam o IP do telemóvel (a app não o sabe sem um serviço externo), por isso contam como acessos sem o titular presente; alguns bancos limitam-nos a 4 por dia.
 - No Worker: `cloudflare/classification-api/src/bank.js`. Rotas `/api/bank/banks`, `/api/bank/start`, `/banco/callback`, `/api/bank/finish`, `/api/bank/accounts`, `/api/bank/transactions` e `/api/bank/disconnect`. O consentimento dura 180 dias.
 - Fluxo (1.18.2): `start` (app) → site do banco → `/banco/callback` mostra **Voltar à Carteira** com `pt.jokasman.carteira://banco?state=…&code=…` → a app (`ExternalLinks.kt`, `MainActivity` em `singleTask` com `onNewIntent`) chama `finish` com o seu `deviceToken`. O Worker só troca o código se o `deviceToken` for o do `start`; cada pedido serve uma vez. Isto impede que alguém comece uma ligação no telemóvel dele e envie o link do banco a outra pessoa para ler as contas dela. As versões da app anteriores à 1.18.2 já não conseguem concluir ligações novas.
 - Proteções (dezembro de 2026):
@@ -73,15 +78,16 @@ Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.1** (vers
 
 ## Testes e CI
 
-- App: `gradle testDebugUnitTest` (JUnit 4 e `org.json` real na JVM). Cobre os Fundos, a importação do DebtMate, a importação CSV, os ficheiros da classificação e os cálculos de saldos e orçamentos. Estes cálculos estão em `Budgets.kt`, fora de `MainActivity.kt`.
+- App: `gradle testPrincipalDebugUnitTest testIndependenteDebugUnitTest` (JUnit 4 e `org.json` real na JVM). Cobre os Fundos, a importação do DebtMate, a importação CSV, os ficheiros da classificação, os cálculos de saldos e orçamentos (`Budgets.kt`), os links externos, a ligação direta à Enable Banking (`EnableBanking.kt`) e a validação das cópias de segurança (`BackupFormat.kt`). O código com Android (Keystore, rede, ecrãs) não tem testes automáticos: verificar num telemóvel.
 - Worker: `npm test` em `cloudflare/classification-api` (Node 22, `node --test`, D1 simulada com `node:sqlite`, Enable Banking simulada).
-- Workflow **Testes** (`.github/workflows/tests.yml`) em cada push, em qualquer branch. **Build Android APK** corre `testReleaseUnitTest` antes de compilar; **Deploy classification Worker** corre `npm test` antes de publicar.
+- Workflow **Testes** (`.github/workflows/tests.yml`) em cada push, em qualquer branch. **Build Android APK** corre os testes das duas versões antes de compilar; **Deploy classification Worker** corre `npm test` antes de publicar.
 - Os testes encontraram e corrigiram um erro: um pedido ou resposta de classificação com `requestId` vazio era aceite pela app. O Worker já o recusava.
 
 ## Android e entrega de APK
 
-- `applicationId`: `pt.jokasman.carteira`. Não o alteres para futuras atualizações.
-- O workflow **Build Android APK** compila em cada push para `main` que altere a app, assina com a chave dos secrets e publica a release `vX.Y.Z` com ligação direta: https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk. Enviar sempre esta ligação ao utilizador. Numa execução manual noutro branch, publica a pré-release `teste` (https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk).
+- `applicationId`: `pt.jokasman.carteira` (principal) e `pt.jokasman.carteira.independente` (versão independente, *product flavor* `independente`). Não os alteres para futuras atualizações.
+- Cada build gera os dois APKs (`Carteira.apk` e `Carteira-independente.apk`), assinados com a mesma chave, e publica os dois na mesma release.
+- O workflow **Build Android APK** compila em cada push para `main` que altere a app, assina com a chave dos secrets e publica a release `vX.Y.Z` com ligação direta: https://github.com/jokasman/carteira/releases/latest/download/Carteira.apk (e `…/Carteira-independente.apk`). Enviar sempre estas ligações ao utilizador. Numa execução manual noutro branch, publica a pré-release `teste` (https://github.com/jokasman/carteira/releases/download/teste/Carteira.apk).
 - O certificado SHA-256 da assinatura é `43af88f1f82380dbc2d22205dbe44a8e8013dec2f2750ac1bfb995422708f83e` desde as primeiras versões; o workflow verifica a assinatura antes de publicar.
 - Regra do utilizador: guardar todos os APKs novos em **Ambiente de Trabalho/Carteira APKs**. Não adicionar APKs ao Git.
 
@@ -98,4 +104,4 @@ Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.1** (vers
 
 ## Prompt para continuar noutra conversa
 
-Continua o desenvolvimento da app Android Carteira neste repositório: https://github.com/jokasman/carteira. Lê primeiro `README.md` e `docs/estado-atual.md`; confirma a branch, o estado local e o `origin/main` antes de alterar. Mantém o `applicationId` `pt.jokasman.carteira` e a assinatura atual. Os movimentos chegam pela ligação ao banco via Enable Banking (Worker `cloudflare/classification-api/src/bank.js`, chave privada só como secret do Worker) ou por CSV. A classificação partilhada usa GitHub Pages + API Cloudflare Worker/D1, com retenção de 30 dias: o remetente carrega o pedido JSON na página e envia o link; o classificador não troca ficheiros; o remetente abre o mesmo link e descarrega o JSON de resposta para importar. Só podem ser partilhados os movimentos explicitamente selecionados. Antes de publicar, corre os testes (`gradle testDebugUnitTest` e `npm test` em `cloudflare/classification-api`) e acrescenta testes quando mudares lógica financeira. Se houver um APK novo, guarda-o em Ambiente de Trabalho/Carteira APKs e não adiciones APKs nem pastas de build ao Git.
+Continua o desenvolvimento da app Android Carteira neste repositório: https://github.com/jokasman/carteira. Lê primeiro `README.md` e `docs/estado-atual.md`; confirma a branch, o estado local e o `origin/main` antes de alterar. Mantém os `applicationId` `pt.jokasman.carteira` e `pt.jokasman.carteira.independente` e a assinatura atual. Os movimentos chegam pela ligação ao banco via Enable Banking (modo servidor: Worker `cloudflare/classification-api/src/bank.js`, chave privada só como secret do Worker; modo direto e versão independente: aplicação Enable Banking da própria pessoa, chave no Android Keystore, `DirectBank.kt`) ou por CSV. A classificação partilhada usa GitHub Pages + API Cloudflare Worker/D1, com retenção de 30 dias: o remetente carrega o pedido JSON na página e envia o link; o classificador não troca ficheiros; o remetente abre o mesmo link e descarrega o JSON de resposta para importar. Só podem ser partilhados os movimentos explicitamente selecionados. Antes de publicar, corre os testes (`gradle testPrincipalDebugUnitTest testIndependenteDebugUnitTest` e `npm test` em `cloudflare/classification-api`) e acrescenta testes quando mudares lógica financeira. Se houver um APK novo, guarda-o em Ambiente de Trabalho/Carteira APKs e não adiciones APKs nem pastas de build ao Git.

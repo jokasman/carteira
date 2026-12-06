@@ -204,11 +204,19 @@ data class BudgetKeyword(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
     }
 }
 
-@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class, FundGroup::class, FundAudit::class], version = 17, exportSchema = false)
+@Database(entities = [Account::class, FinanceTransaction::class, Budget::class, Category::class, BudgetPeriod::class, BudgetRule::class, BudgetClosure::class, BudgetKeyword::class, Fund::class, FundOperation::class, FundGroup::class, FundAudit::class], version = FinanceDb.VERSION, exportSchema = false)
 abstract class FinanceDb : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
+        const val NAME = "carteira.db"
+        /** Versão da base de dados. Ao subir, acrescentar a migração; as cópias de segurança antigas são migradas ao abrir. */
+        const val VERSION = 17
         @Volatile private var instance: FinanceDb? = null
+        /** Fecha a base de dados (antes de a substituir por uma cópia de segurança). */
+        fun closeInstance() = synchronized(this) {
+            instance?.close()
+            instance = null
+        }
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE transactions ADD COLUMN budgetId INTEGER")
@@ -340,7 +348,7 @@ abstract class FinanceDb : RoomDatabase() {
             }
         }
         fun get(context: Context): FinanceDb = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, FinanceDb::class.java, "carteira.db")
+            instance ?: Room.databaseBuilder(context.applicationContext, FinanceDb::class.java, NAME)
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                 .build().also { instance = it }
         }

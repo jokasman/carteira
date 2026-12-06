@@ -17,6 +17,14 @@ class ExternalLinksTest {
     }
 
     @Test
+    fun `cada versão só aceita o regresso com o seu esquema`() {
+        val independente = "pt.jokasman.carteira.independente"
+        assertEquals(BankReturn("i-abc", "c"), parseBankReturn("$independente://banco?state=i-abc&code=c", independente))
+        assertNull(parseBankReturn("pt.jokasman.carteira://banco?state=i-abc&code=c", independente))
+        assertNull(parseBankReturn("$independente://banco?state=i-abc&code=c"))
+    }
+
+    @Test
     fun `outros endereços não são regresso do banco`() {
         assertNull(parseBankReturn(null))
         assertNull(parseBankReturn(""))

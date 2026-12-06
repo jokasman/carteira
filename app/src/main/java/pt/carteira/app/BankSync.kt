@@ -7,14 +7,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.SecureRandom
-import java.text.SimpleDateFormat
 import java.util.Base64
-import java.util.Locale
 
 internal const val BANK_API_BASE = "https://carteira-classificacao.faint-foxtail.workers.dev"
 
-internal data class BankAccountInfo(val uid: String, val iban: String?, val name: String, val aspsp: String, val validUntil: String?)
-internal data class BankTransaction(val id: String?, val date: String, val amount: Double, val description: String, val pending: Boolean = false, val bookingDate: String = date)
 internal data class BankSyncPreview(val accountId: Long, val uid: String, val fromDay: String, val raw: Int, val duplicates: Int, val rows: List<FinanceTransaction>, val confirmations: List<FinanceTransaction>)
 internal data class BankSyncResult(val imported: Int, val duplicates: Int, val unassignedExpenses: Int, val dateFrom: String, val pending: Int = 0, val confirmed: Int = 0, val received: Int = 0, val raw: Int = 0)
 
@@ -63,17 +59,22 @@ internal fun bankDeviceToken(context: Context): String {
     return token
 }
 
-internal fun disconnectBank(deviceToken: String, uid: String): List<String> {
+private fun disconnectBank(deviceToken: String, uid: String): List<String> {
     val removed = request("/api/bank/disconnect", "POST", JSONObject().put("deviceToken", deviceToken).put("accountUid", uid)).optJSONArray("removedUids") ?: JSONArray()
     return (0 until removed.length()).map { removed.optString(it) }.filter { it.isNotBlank() }
 }
 
+// Ligação de cada conta da app a uma conta do banco. Os identificadores das contas do banco são diferentes no
+// servidor e na ligação direta, por isso cada modo guarda as suas ligações (mudar de modo não apaga as do outro).
+private fun bankLinkPrefix(context: Context) = if (bankUsesDirect(context)) "bank_direct_link_" else "bank_link_"
+
 internal fun clearBankLinksForUids(context: Context, uids: Collection<String>) {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val prefix = bankLinkPrefix(context)
     val edit = prefs.edit()
     prefs.all.forEach { (key, value) ->
-        if (key.startsWith("bank_link_") && value is String && value in uids) {
-            val accountId = key.removePrefix("bank_link_")
+        if (key.startsWith(prefix) && value is String && value in uids) {
+            val accountId = key.removePrefix(prefix)
             edit.remove(key).remove("bank_last_sync_$accountId")
         }
     }
@@ -81,11 +82,12 @@ internal fun clearBankLinksForUids(context: Context, uids: Collection<String>) {
 }
 
 internal fun bankLinkedUid(context: Context, accountId: Long): String? =
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("bank_link_$accountId", null)
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(bankLinkPrefix(context) + accountId, null)
 
 internal fun setBankLinkedUid(context: Context, accountId: Long, uid: String?) {
+    val key = bankLinkPrefix(context) + accountId
     val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-    if (uid == null) edit.remove("bank_link_$accountId").remove("bank_last_sync_$accountId") else edit.putString("bank_link_$accountId", uid)
+    if (uid == null) edit.remove(key).remove("bank_last_sync_$accountId") else edit.putString(key, uid)
     edit.apply()
 }
 
@@ -95,12 +97,6 @@ internal fun bankLastSync(context: Context, accountId: Long): String? =
 internal fun setBankLastSync(context: Context, accountId: Long, day: String) {
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("bank_last_sync_$accountId", day).apply()
 }
-
-internal fun bankDayKey(millis: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(java.util.Date(millis))
-
-internal fun bankDayToMillis(day: String): Long? = runCatching {
-    SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { isLenient = false }.parse(day)?.time
-}.getOrNull()
 
 private fun request(path: String, method: String, body: JSONObject? = null): JSONObject {
     val connection = (URL(BANK_API_BASE + path).openConnection() as HttpURLConnection).apply {
@@ -126,26 +122,24 @@ private fun request(path: String, method: String, body: JSONObject? = null): JSO
     }
 }
 
-internal fun fetchBanks(country: String = "PT"): List<String> {
+private fun fetchBanks(country: String): List<String> {
     val banks = request("/api/bank/banks?country=" + URLEncoder.encode(country, "UTF-8"), "GET").optJSONArray("banks") ?: JSONArray()
     return (0 until banks.length()).mapNotNull { banks.optJSONObject(it)?.optString("name")?.takeIf { name -> name.isNotBlank() } }
 }
 
-internal fun startBankLink(deviceToken: String, aspsp: String, country: String = "PT"): String {
+private fun startBankLink(deviceToken: String, aspsp: String, country: String): String {
     val url = request("/api/bank/start", "POST", JSONObject().put("deviceToken", deviceToken).put("aspsp", aspsp).put("country", country)).optString("url")
     require(url.startsWith("https://")) { "O serviço do banco não devolveu uma ligação válida." }
     return url
 }
 
-internal data class BankLinkResult(val aspsp: String, val accounts: Int)
-
 /** Conclui a ligação com o código devolvido pelo banco; o Worker só aceita se este telemóvel tiver começado o pedido. */
-internal fun finishBankLink(deviceToken: String, bankReturn: BankReturn): BankLinkResult {
+private fun finishBankLink(deviceToken: String, bankReturn: BankReturn): BankLinkResult {
     val response = request("/api/bank/finish", "POST", JSONObject().put("deviceToken", deviceToken).put("state", bankReturn.state).put("code", bankReturn.code))
     return BankLinkResult(response.optString("aspsp").ifBlank { "Banco" }, response.optInt("accounts", 0))
 }
 
-internal fun fetchBankAccounts(deviceToken: String): List<BankAccountInfo> {
+private fun fetchBankAccounts(deviceToken: String): List<BankAccountInfo> {
     val list = request("/api/bank/accounts", "POST", JSONObject().put("deviceToken", deviceToken)).optJSONArray("accounts") ?: JSONArray()
     return (0 until list.length()).mapNotNull { index ->
         val a = list.optJSONObject(index) ?: return@mapNotNull null
@@ -154,9 +148,7 @@ internal fun fetchBankAccounts(deviceToken: String): List<BankAccountInfo> {
     }
 }
 
-internal data class BankTransactionsResponse(val transactions: List<BankTransaction>, val raw: Int)
-
-internal fun fetchBankTransactions(deviceToken: String, uid: String, dateFrom: String): BankTransactionsResponse {
+private fun fetchBankTransactions(deviceToken: String, uid: String, dateFrom: String): BankTransactionsResponse {
     val response = request("/api/bank/transactions", "POST", JSONObject().put("deviceToken", deviceToken).put("accountUid", uid).put("dateFrom", dateFrom))
     val list = response.optJSONArray("transactions") ?: JSONArray()
     return BankTransactionsResponse((0 until list.length()).mapNotNull { index ->
@@ -167,4 +159,59 @@ internal fun fetchBankTransactions(deviceToken: String, uid: String, dateFrom: S
         val booking = t.optString("bookingDate").takeIf { bankDayToMillis(it) != null } ?: date
         BankTransaction(t.optString("id").takeIf { it.isNotBlank() && it != "null" }, date, amount, t.optString("description").ifBlank { "Movimento" }, t.optBoolean("pending", false), booking)
     }, response.optInt("raw", list.length()))
+}
+
+/**
+ * Operações do banco. Há dois modos:
+ * - servidor (versão principal, por omissão): o Worker da Carteira fala com a Enable Banking com a aplicação do dono;
+ * - direto (versão independente, ou a principal depois de configurada): a app fala com a Enable Banking com a
+ *   aplicação Enable Banking da própria pessoa e a chave no Android Keystore. Nada passa pelo servidor.
+ * As chamadas fazem rede: correr fora da thread principal.
+ */
+internal interface BankService {
+    fun banks(country: String): List<String>
+    fun start(aspsp: String, country: String): String
+    fun accounts(): List<BankAccountInfo>
+    fun transactions(uid: String, dateFrom: String): BankTransactionsResponse
+    /** Revoga a autorização que inclui esta conta; devolve as contas do banco que deixaram de estar ligadas. */
+    fun disconnect(uid: String): List<String>
+}
+
+/** Modo direto: sempre na versão independente; na principal, depois de guardar o ID de uma aplicação Enable Banking. */
+internal fun bankUsesDirect(context: Context): Boolean = BuildConfig.INDEPENDENTE || DirectBank.appId(context) != null
+
+/** Na versão independente, a ligação ao banco só funciona depois de configurar a aplicação Enable Banking. */
+internal fun bankNeedsSetup(context: Context): Boolean = BuildConfig.INDEPENDENTE && DirectBank.appId(context) == null
+
+internal fun bankService(context: Context): BankService {
+    val app = context.applicationContext
+    return if (bankUsesDirect(app)) DirectBankService(app) else ServerBankService(app)
+}
+
+private class ServerBankService(private val context: Context) : BankService {
+    private val token get() = bankDeviceToken(context)
+    override fun banks(country: String) = fetchBanks(country)
+    override fun start(aspsp: String, country: String) = startBankLink(token, aspsp, country)
+    override fun accounts() = fetchBankAccounts(token)
+    override fun transactions(uid: String, dateFrom: String) = fetchBankTransactions(token, uid, dateFrom)
+    override fun disconnect(uid: String) = disconnectBank(token, uid)
+}
+
+private class DirectBankService(private val context: Context) : BankService {
+    override fun banks(country: String) = DirectBank.banks(context, country)
+    override fun start(aspsp: String, country: String) = DirectBank.start(context, aspsp, country)
+    override fun accounts() = DirectBank.accounts(context)
+    override fun transactions(uid: String, dateFrom: String) = DirectBank.transactions(context, uid, dateFrom)
+    override fun disconnect(uid: String) = DirectBank.disconnect(context, uid)
+}
+
+/**
+ * Regresso do banco (pt.jokasman.carteira://banco?state=…&code=…). Se o "state" é de uma ligação direta começada
+ * neste telemóvel, conclui-a aqui; senão, na versão principal, conclui-a no servidor (que confirma o telemóvel).
+ */
+internal fun completeBankReturn(context: Context, bankReturn: BankReturn): BankLinkResult {
+    val app = context.applicationContext
+    if (DirectBank.isPendingState(app, bankReturn.state)) return DirectBank.finish(app, bankReturn)
+    if (BuildConfig.INDEPENDENTE) error("Este pedido de ligação expirou ou não é reconhecido. Começa de novo na app.")
+    return finishBankLink(bankDeviceToken(app), bankReturn)
 }

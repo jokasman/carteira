@@ -4,7 +4,8 @@ import java.net.URI
 import java.net.URLDecoder
 
 // Leitura de ligações que chegam de fora da app (sem Android, para poder ser testada):
-// - o regresso do banco (pt.jokasman.carteira://banco?state=…&code=…), aberto pela página do Worker;
+// - o regresso do banco (pt.jokasman.carteira://banco?state=…&code=…), aberto pela página do Worker ou, na ligação
+//   direta, pela página estática docs/ligacao-banco/ (a versão independente usa pt.jokasman.carteira.independente://);
 // - o código de ligação do espelho no DebtMate ("https://servidor#chave"), colado pelo utilizador.
 
 internal const val BANK_RETURN_SCHEME = "pt.jokasman.carteira"
@@ -13,10 +14,11 @@ internal const val BANK_RETURN_HOST = "banco"
 /** Autorização do banco devolvida à app. Só o telemóvel que começou a ligação a consegue concluir (finishBankLink). */
 internal data class BankReturn(val state: String, val code: String)
 
-internal fun parseBankReturn(link: String?): BankReturn? {
+/** `scheme` é o identificador da app (BuildConfig.APPLICATION_ID): cada versão só aceita o seu. */
+internal fun parseBankReturn(link: String?, scheme: String = BANK_RETURN_SCHEME): BankReturn? {
     if (link.isNullOrBlank() || link.length > 4096) return null
     val uri = runCatching { URI(link) }.getOrNull() ?: return null
-    if (!BANK_RETURN_SCHEME.equals(uri.scheme, ignoreCase = true) || uri.host != BANK_RETURN_HOST) return null
+    if (!scheme.equals(uri.scheme, ignoreCase = true) || uri.host != BANK_RETURN_HOST) return null
     val params = (uri.rawQuery ?: "").split('&').mapNotNull { part ->
         val pieces = part.split('=', limit = 2)
         if (pieces.size != 2) return@mapNotNull null

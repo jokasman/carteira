@@ -15,10 +15,33 @@ android {
         applicationId = "pt.jokasman.carteira"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "1.18.2"
+        versionCode = 47
+        versionName = "1.19.0"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    // Duas versões do mesmo código, assinadas com a mesma chave:
+    // - principal (pt.jokasman.carteira): a do dono; o banco passa pelo servidor da Carteira (ou, se configurado,
+    //   pela aplicação Enable Banking própria);
+    // - independente (pt.jokasman.carteira.independente): para outras pessoas; o banco usa sempre a aplicação
+    //   Enable Banking da própria pessoa, com a chave no telemóvel. Nunca usa o servidor do banco da Carteira.
+    // Têm identificadores diferentes: podem estar as duas no mesmo telemóvel e uma nunca atualiza a outra.
+    flavorDimensions += "edicao"
+    productFlavors {
+        create("principal") {
+            dimension = "edicao"
+            isDefault = true
+            buildConfigField("boolean", "INDEPENDENTE", "false")
+        }
+        create("independente") {
+            dimension = "edicao"
+            applicationIdSuffix = ".independente"
+            versionNameSuffix = "-independente"
+            buildConfigField("boolean", "INDEPENDENTE", "true")
+        }
+    }
     lint {
         checkReleaseBuilds = false
         abortOnError = false
