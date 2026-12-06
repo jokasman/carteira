@@ -5,10 +5,13 @@
 const EB_API = "https://api.enablebanking.com";
 const CONSENT_DAYS = 180;
 const PENDING_LIFETIME_MS = 60 * 60 * 1000;
+// Depois de autorizar, o banco volta ao Worker, que devolve o código à app por este endereço.
+// Só a app do telemóvel que começou a ligação a consegue concluir (POST /api/bank/finish com o mesmo deviceToken).
+export const APP_RETURN_URL = "pt.jokasman.carteira://banco";
 
 // Pedidos por endereço de rede e por dia, em cada rota (contados como hash diário, sem guardar o IP).
 // A app faz poucos pedidos: estes limites só travam abusos, que gastariam a quota da aplicação Enable Banking.
-export const BANK_RATE_LIMITS = { banks: 30, start: 10, accounts: 200, transactions: 200, disconnect: 50 };
+export const BANK_RATE_LIMITS = { banks: 30, start: 10, finish: 20, accounts: 200, transactions: 200, disconnect: 50 };
 
 const enc = new TextEncoder();
 
@@ -177,8 +180,6 @@ async function start(request, env) {
   const aspsp = String(body.aspsp || "").trim();
   const country = String(body.country || "PT").toUpperCase().slice(0, 2);
   if (!aspsp || aspsp.length > 200) throw bad("Escolhe o banco.");
-  // Ligações começadas e nunca concluídas (o callback só aceita pedidos com menos de 1 hora).
-  await env.DB.prepare("DELETE FROM bank_pending WHERE created_at < ?").bind(Date.now() - PENDING_LIFETIME_MS).run();
   const state = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const validUntil = new Date(Date.now() + CONSENT_DAYS * 86400000).toISOString();
   const auth = await ebFetch(env, "/auth", {
@@ -188,14 +189,39 @@ async function start(request, env) {
   await env.DB.prepare("INSERT INTO bank_pending(state, device_hash, aspsp, created_at) VALUES (?, ?, ?, ?)").bind(state, hash, aspsp, Date.now()).run();
   return json({ url: auth.url });
 }
+async function pendingLink(state, env) {
+  const pending = state ? await env.DB.prepare("SELECT device_hash, aspsp, created_at FROM bank_pending WHERE state = ?").bind(state).first() : null;
+  return pending && Date.now() - pending.created_at <= PENDING_LIFETIME_MS ? pending : null;
+}
+// Regresso do banco. O código de autorização NÃO é trocado aqui: segue para a app deste telemóvel, que o troca
+// com o seu próprio identificador (finish). Assim, se alguém enviar a outra pessoa um link de autorização começado
+// no telemóvel dele, o banco dessa pessoa não fica ligado ao telemóvel de quem enviou o link.
 async function callback(url, env) {
   const state = url.searchParams.get("state") || "";
-  const code = url.searchParams.get("code");
+  const code = url.searchParams.get("code") || "";
   const error = url.searchParams.get("error_description") || url.searchParams.get("error");
-  const pending = state ? await env.DB.prepare("SELECT device_hash, aspsp, created_at FROM bank_pending WHERE state = ?").bind(state).first() : null;
-  if (!pending || Date.now() - pending.created_at > PENDING_LIFETIME_MS) return callbackPage(false, "Este pedido de ligação expirou ou não é reconhecido. Começa de novo na app.");
+  const pending = await pendingLink(state, env);
+  if (!pending) return callbackPage(false, "Este pedido de ligação expirou ou não é reconhecido. Começa de novo na app.");
+  if (!code || code.length > 2048) {
+    await env.DB.prepare("DELETE FROM bank_pending WHERE state = ?").bind(state).run();
+    return callbackPage(false, "O banco não autorizou o acesso" + (error ? ": " + error : "."));
+  }
+  const link = APP_RETURN_URL + "?state=" + encodeURIComponent(state) + "&code=" + encodeURIComponent(code);
+  return html(`<h1>Falta um passo</h1><p>${escapeHtml(pending.aspsp)}: acesso autorizado. Volta à Carteira neste telemóvel para terminar a ligação.</p>` +
+    `<p><a href="${escapeHtml(link)}" style="display:inline-block;background:#2f6b4f;color:#fff;border-radius:12px;padding:12px 18px;text-decoration:none">Voltar à Carteira</a></p>` +
+    `<p class="err">Se não foste tu a começar esta ligação na tua app Carteira, fecha esta página.</p>`);
+}
+async function finish(request, env) {
+  const body = await readBody(request);
+  const hash = await deviceHash(body.deviceToken);
+  const state = String(body.state || "");
+  const code = String(body.code || "");
+  if (!state || !code || state.length > 100 || code.length > 2048) throw bad("Ligação ao banco inválida. Começa de novo.");
+  const pending = await pendingLink(state, env);
+  if (!pending) throw bad("Este pedido de ligação expirou ou não é reconhecido. Começa de novo.", 410);
+  // Cada pedido só pode ser usado uma vez, aconteça o que acontecer.
   await env.DB.prepare("DELETE FROM bank_pending WHERE state = ?").bind(state).run();
-  if (!code) return callbackPage(false, "O banco não autorizou o acesso" + (error ? ": " + error : "."));
+  if (pending.device_hash !== hash) throw bad("Esta autorização foi começada noutro telemóvel. Começa de novo na tua app.", 403);
   const session = await ebFetch(env, "/sessions", { method: "POST", body: JSON.stringify({ code }) });
   const accounts = (session.accounts || []).map((a) => ({
     uid: a.uid,
@@ -204,8 +230,8 @@ async function callback(url, env) {
     currency: a.currency || "EUR"
   })).filter((a) => a.uid);
   await env.DB.prepare("INSERT OR REPLACE INTO bank_sessions(session_id, device_hash, aspsp, accounts_json, valid_until, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(session.session_id, pending.device_hash, pending.aspsp, JSON.stringify(accounts), session.access && session.access.valid_until || null, Date.now()).run();
-  return callbackPage(true, `${pending.aspsp}: ${accounts.length} conta(s) autorizada(s).`);
+    .bind(session.session_id, hash, pending.aspsp, JSON.stringify(accounts), session.access && session.access.valid_until || null, Date.now()).run();
+  return json({ aspsp: pending.aspsp, accounts: accounts.length });
 }
 async function deviceAccounts(hash, env) {
   const rows = await env.DB.prepare("SELECT session_id, aspsp, accounts_json, valid_until FROM bank_sessions WHERE device_hash = ? ORDER BY created_at DESC").bind(hash).all();
@@ -310,15 +336,28 @@ async function ensureSchema(env) {
   schemaReady = true;
 }
 
+// Apaga pedidos de ligação por concluir (mais de 1 hora) e sessões com o consentimento expirado há mais de um dia
+// (sessões antigas sem validade: 181 dias depois de criadas). Os consentimentos válidos só saem com "Desligar".
+export async function cleanupBank(env, now = Date.now()) {
+  const expiredBefore = new Date(now - 86400000).toISOString().slice(0, 19);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM bank_pending WHERE created_at < ?").bind(now - PENDING_LIFETIME_MS),
+    env.DB.prepare("DELETE FROM bank_sessions WHERE (valid_until IS NOT NULL AND substr(valid_until, 1, 19) < ?) OR (valid_until IS NULL AND created_at < ?)")
+      .bind(expiredBefore, now - (CONSENT_DAYS + 1) * 86400000)
+  ]);
+}
+
 export async function handleBank(request, env, url) {
   try {
     await ensureSchema(env);
+    await cleanupBank(env);
     // A chave privada só se muda pelo secret do Worker: as antigas /banco/configurar, /api/bank/key
     // e /api/bank/status (que eram públicas) foram removidas.
     if (url.pathname === "/banco/callback" && request.method === "GET") return await callback(url, env);
     const route = {
       "/api/bank/banks": ["GET", "banks", () => listBanks(url, env)],
       "/api/bank/start": ["POST", "start", () => start(request, env)],
+      "/api/bank/finish": ["POST", "finish", () => finish(request, env)],
       "/api/bank/accounts": ["POST", "accounts", () => accounts(request, env)],
       "/api/bank/transactions": ["POST", "transactions", () => transactions(request, env)],
       "/api/bank/disconnect": ["POST", "disconnect", () => disconnect(request, env)]
