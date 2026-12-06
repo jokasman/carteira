@@ -30,8 +30,9 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      # As duas versões (principal e independente) compilam o mesmo código com BuildConfig diferente: testa as duas.
       - name: Testes da lógica financeira
-        run: gradle --no-daemon testDebugUnitTest
+        run: gradle --no-daemon testPrincipalDebugUnitTest testIndependenteDebugUnitTest
 
       - name: Guardar relatório dos testes
         if: failure()

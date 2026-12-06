@@ -201,8 +201,7 @@ class FinanceModel(private val dao: FinanceDao) : ViewModel() {
                 latest!=null->bankDayKey(latest)
                 else->bankDayKey(System.currentTimeMillis()-90L*86400000)
             }.let{day->bankDayKey(System.currentTimeMillis()).let{today->if(day>today)today else day}}
-            val token=bankDeviceToken(context)
-            val response=withContext(Dispatchers.IO){fetchBankTransactions(token,uid,fromDay)}
+            val response=withContext(Dispatchers.IO){bankService(context).transactions(uid,fromDay)}
             val incoming=response.transactions
             // Inclui alguns dias antes para reconhecer repetidos cuja data de movimento difere da data de lançamento.
             val existing=dao.accountTransactionsSince(accountId,(bankDayToMillis(fromDay)?:0L)-5L*86400000)
@@ -663,7 +662,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiveBankReturn(intent: Intent?) {
-        parseBankReturn(intent?.dataString)?.let { BankReturnInbox.pending.value = it }
+        parseBankReturn(intent?.dataString, BuildConfig.APPLICATION_ID)?.let { BankReturnInbox.pending.value = it }
     }
 }
 
@@ -677,14 +676,14 @@ class MainActivity : ComponentActivity() {
     val prefs=remember{context.getSharedPreferences("carteira_prefs",android.content.Context.MODE_PRIVATE)}
     var activeAccountId by remember{mutableLongStateOf(prefs.getLong("active_account_id",0L))}
     var bankDialogAccount by remember{mutableStateOf<Account?>(null)}
-    // Conclui a ligação ao banco quando o site do banco devolve a autorização à app (pt.jokasman.carteira://banco).
+    // Conclui a ligação ao banco quando a página de regresso devolve a autorização à app (pt.jokasman.carteira://banco).
     var bankLinkVersion by remember{mutableIntStateOf(0)}
     LaunchedEffect(Unit){
         BankReturnInbox.pending.collect{bankReturn->
             if(bankReturn==null)return@collect
             BankReturnInbox.pending.value=null
             val text=try{
-                val result=withContext(Dispatchers.IO){finishBankLink(bankDeviceToken(context),bankReturn)}
+                val result=withContext(Dispatchers.IO){completeBankReturn(context,bankReturn)}
                 bankLinkVersion++
                 "${result.aspsp}: ${result.accounts} conta(s) autorizada(s). Escolhe agora a conta do banco na janela Banco da conta."
             }catch(e:Exception){e.message?:"Não foi possível terminar a ligação ao banco."}
@@ -818,6 +817,30 @@ class MainActivity : ComponentActivity() {
         }
     }
     fun openCsvPicker(){csvImportError=null;csvPicker.launch(arrayOf("text/csv","text/comma-separated-values","application/vnd.ms-excel","text/plain","*/*"))}
+    // Cópia de segurança: todos os dados num ficheiro (Backup.kt), para reinstalar a app ou mudar de telemóvel.
+    var restoreCandidate by remember{mutableStateOf<BackupCandidate?>(null)}
+    var backupBusy by remember{mutableStateOf(false)}
+    fun toast(text:String)=android.widget.Toast.makeText(context,text,android.widget.Toast.LENGTH_LONG).show()
+    val backupExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
+        if(uri!=null) coroutineScope.launch {
+            backupBusy=true
+            try{
+                withContext(Dispatchers.IO){Backup.export(context,uri)}
+                toast("Cópia guardada. Tem todos os teus dados: guarda-a num sítio seguro (por exemplo, o teu Google Drive).")
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(e:Exception){toast(e.message?:"Não foi possível guardar a cópia.")}
+            finally{backupBusy=false}
+        }
+    }
+    val backupPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null) coroutineScope.launch {
+            backupBusy=true
+            try{restoreCandidate=withContext(Dispatchers.IO){Backup.prepareRestore(context,uri)}}
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(e:Exception){toast(e.message?:"Não foi possível ler a cópia.")}
+            finally{backupBusy=false}
+        }
+    }
     val classificationPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null) coroutineScope.launch {
             try {
@@ -1004,7 +1027,12 @@ class MainActivity : ComponentActivity() {
                             }
                             if(!hasHistory) action("Eliminar fundo",Icons.Default.Delete,color=Coral){pendingFundDelete=fund}
                         }
-                        "Contas"->action("Nova conta",Icons.Default.Add){pendingAccountEdit=null;dialog="conta"}
+                        "Contas"->{
+                            action("Nova conta",Icons.Default.Add){pendingAccountEdit=null;dialog="conta"}
+                            HorizontalDivider();heading("Cópia de segurança")
+                            action("Guardar cópia de todos os dados",Icons.Default.Backup,enabled=!backupBusy){backupExporter.launch(backupFileName(System.currentTimeMillis()))}
+                            action("Restaurar uma cópia",Icons.Default.Restore,enabled=!backupBusy){backupPicker.launch(arrayOf("*/*"))}
+                        }
                         else->{}
                     }
                 }
@@ -1162,6 +1190,27 @@ class MainActivity : ComponentActivity() {
         AlertDialog(onDismissRequest={fundNotice=null},title={Text("Fundos",color=Ink,fontWeight=FontWeight.Bold)},text={Text(message,color=Muted)},confirmButton={TextButton(onClick={fundNotice=null}){Text("OK",color=Green)}})
     }
     bankDialogAccount?.let{account->BankDialog(account,model,budgets,closedKeys,bankLinkVersion){bankDialogAccount=null}}
+    restoreCandidate?.let{candidate->
+        AlertDialog(
+            onDismissRequest={if(!backupBusy){Backup.discard(candidate);restoreCandidate=null}},
+            title={Text("Restaurar cópia",color=Ink,fontWeight=FontWeight.Bold)},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("A cópia tem ${candidate.accounts} conta(s) e ${candidate.transactions} movimento(s).",color=Ink)
+                Text("Restaurar substitui todos os dados desta app (contas, movimentos, orçamentos e fundos) pelos da cópia. Depois a app reinicia.",color=Coral)
+                Text("A ligação ao banco não vem na cópia: num telemóvel novo, liga o banco outra vez.",color=Muted,style=MaterialTheme.typography.bodySmall)
+                if(backupBusy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Green)
+            }},
+            confirmButton={TextButton(onClick={
+                backupBusy=true
+                coroutineScope.launch{
+                    // Reinicia sempre: a base de dados aberta foi fechada (se falhar, os dados anteriores ficam).
+                    runCatching{withContext(Dispatchers.IO){Backup.restore(context,candidate)}}
+                    Backup.restart(context)
+                }
+            },enabled=!backupBusy){Text("Restaurar",color=Coral)}},
+            dismissButton={TextButton(onClick={Backup.discard(candidate);restoreCandidate=null},enabled=!backupBusy){Text("Cancelar",color=Green)}}
+        )
+    }
     pendingBudgetArchive?.let { budget ->
         val affected=transactions.count{it.kind=="Despesa"&&it.budgetId==budget.id&&currentMonthStart(it.date)>=archiveFromMonth}
         AlertDialog(
@@ -1495,7 +1544,9 @@ class MainActivity : ComponentActivity() {
     val scope=rememberCoroutineScope()
     var linked by remember{mutableStateOf(bankLinkedUid(context,account.id))}
     var lastSync by remember{mutableStateOf(bankLastSync(context,account.id))}
-    var step by remember{mutableStateOf(if(linked==null)"inicio" else "ligada")}
+    // Modo direto: a app fala com a aplicação Enable Banking da própria pessoa (ver DirectBank.kt).
+    var direct by remember{mutableStateOf(bankUsesDirect(context))}
+    var step by remember{mutableStateOf(if(bankNeedsSetup(context))"configurar" else if(linked==null)"inicio" else "ligada")}
     var banks by remember{mutableStateOf<List<String>>(emptyList())}
     var bankAccounts by remember{mutableStateOf<List<BankAccountInfo>>(emptyList())}
     var query by remember{mutableStateOf("")}
@@ -1505,11 +1556,45 @@ class MainActivity : ComponentActivity() {
     val included=remember{mutableStateMapOf<String,Boolean>()}
     val chosenBudget=remember{mutableStateMapOf<String,Long>()}
     val dayFormat=remember{SimpleDateFormat("dd MMM yyyy",Locale("pt","PT"))}
+    var certificate by remember{mutableStateOf<String?>(null)}
+    var appIdInput by remember{mutableStateOf("")}
+    var confirmForget by remember{mutableStateOf(false)}
+    val clipboard=androidx.compose.ui.platform.LocalClipboardManager.current
+    val certificateSaver=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
+        val pem=certificate
+        if(uri!=null&&pem!=null) scope.launch{
+            message=try{
+                withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri)?.use{it.write(pem.toByteArray(Charsets.UTF_8))}?:error("")}
+                "Certificado guardado. Carrega-o na Enable Banking ao registar a aplicação."
+            }catch(e:Exception){"Não foi possível guardar o certificado."}
+        }
+    }
+    fun shareCertificate(){
+        val pem=certificate?:return
+        try{
+            val dir=java.io.File(context.cacheDir,"certificado").apply{mkdirs()}
+            val file=java.io.File(dir,"carteira-enable-banking.pem").apply{writeText(pem)}
+            val uri=androidx.core.content.FileProvider.getUriForFile(context,"${context.packageName}.fileprovider",file)
+            val send=Intent(Intent.ACTION_SEND).setType("application/x-pem-file").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(send,"Enviar certificado"))
+        }catch(e:Exception){message="Não foi possível partilhar o certificado."}
+    }
+    // A chave é criada no Keystore na primeira vez (pode demorar um segundo).
+    LaunchedEffect(step){
+        if((step=="configurar"||step=="configuracao")&&certificate==null){
+            certificate=try{withContext(Dispatchers.IO){DirectBank.certificate()}}catch(e:Exception){message="Não foi possível criar a chave neste telemóvel: ${e.message?:e.javaClass.simpleName}";null}
+        }
+    }
+    fun afterModeChange(){
+        direct=bankUsesDirect(context)
+        linked=bankLinkedUid(context,account.id);lastSync=bankLastSync(context,account.id)
+        step=if(bankNeedsSetup(context))"configurar" else if(linked==null)"inicio" else "ligada"
+    }
     fun loadAccounts(){
         busy=true;message="";step="contas"
         scope.launch{
             try{
-                bankAccounts=withContext(Dispatchers.IO){fetchBankAccounts(bankDeviceToken(context))}
+                bankAccounts=withContext(Dispatchers.IO){bankService(context).accounts()}
                 if(bankAccounts.isEmpty()) message="Ainda não há contas autorizadas. Toca em Autorizar banco."
             }catch(e:Exception){message=e.message?:"Não foi possível obter as contas."}
             busy=false
@@ -1518,7 +1603,7 @@ class MainActivity : ComponentActivity() {
     fun loadBanks(){
         busy=true;message="";step="bancos"
         scope.launch{
-            try{banks=withContext(Dispatchers.IO){fetchBanks("PT")}}catch(e:Exception){message=e.message?:"Não foi possível obter a lista de bancos."}
+            try{banks=withContext(Dispatchers.IO){bankService(context).banks("PT")}}catch(e:Exception){message=e.message?:"Não foi possível obter a lista de bancos."}
             busy=false
         }
     }
@@ -1554,7 +1639,7 @@ class MainActivity : ComponentActivity() {
                         busy=true;message=""
                         scope.launch{
                             try{
-                                val removed=if(uid==null)emptyList() else withContext(Dispatchers.IO){disconnectBank(bankDeviceToken(context),uid)}
+                                val removed=if(uid==null)emptyList() else withContext(Dispatchers.IO){bankService(context).disconnect(uid)}
                                 clearBankLinksForUids(context,removed+listOfNotNull(uid))
                                 setBankLinkedUid(context,account.id,null)
                                 linked=null;lastSync=null;step="inicio"
@@ -1563,6 +1648,7 @@ class MainActivity : ComponentActivity() {
                             busy=false
                         }
                     },enabled=!busy){Text("Desligar do banco",color=Coral)}
+                    if(direct) TextButton(onClick={confirmForget=false;step="configuracao"},enabled=!busy){Text("A minha aplicação Enable Banking",color=Green)}
                 }
                 "previa"->{
                     val p=preview
@@ -1616,6 +1702,51 @@ class MainActivity : ComponentActivity() {
                     Text("2. No fim, toca em Voltar à Carteira e escolhe a conta do banco que corresponde a ${account.name}.",color=Ink)
                     Button(onClick={loadBanks()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Autorizar banco")}
                     OutlinedButton(onClick={loadAccounts()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Já autorizei: escolher conta")}
+                    if(direct) TextButton(onClick={confirmForget=false;step="configuracao"},enabled=!busy){Text("A minha aplicação Enable Banking",color=Green)}
+                    else TextButton(onClick={step="configurar"},enabled=!busy){Text("Usar a minha própria aplicação Enable Banking",color=Green)}
+                }
+                "configurar"->{
+                    Text(if(BuildConfig.INDEPENDENTE)"Esta versão liga-se ao banco com a tua própria aplicação Enable Banking (gratuita). A chave fica só neste telemóvel e nada passa por outros servidores."
+                        else "Em vez do servidor da Carteira, a app pode ligar-se ao banco com a tua própria aplicação Enable Banking. A chave fica só neste telemóvel.",color=Ink)
+                    Text("1. Em enablebanking.com, abre o Control Panel e regista uma aplicação nova (Production). Carrega este certificado:",color=Ink,style=MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        OutlinedButton(onClick={certificateSaver.launch("carteira-enable-banking.pem")},enabled=!busy&&certificate!=null,modifier=Modifier.weight(1f)){Text("Guardar")}
+                        OutlinedButton(onClick={shareCertificate()},enabled=!busy&&certificate!=null,modifier=Modifier.weight(1f)){Text("Enviar")}
+                    }
+                    Text("2. Em Allowed redirect URLs, põe exatamente:",color=Ink,style=MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)){Text(DIRECT_REDIRECT_URL,color=Green,style=MaterialTheme.typography.bodySmall)}
+                        TextButton(onClick={clipboard.setText(androidx.compose.ui.text.AnnotatedString(DIRECT_REDIRECT_URL));message="Endereço copiado."}){Text("Copiar",color=Green)}
+                    }
+                    Text("3. Ativa a aplicação com Activate by linking accounts (autorizas lá as tuas contas).",color=Ink,style=MaterialTheme.typography.bodySmall)
+                    Text("4. Copia o ID da aplicação (Application ID) e cola-o aqui:",color=Ink,style=MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(appIdInput,{appIdInput=it},label={Text("ID da aplicação")},placeholder={Text("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    Button(onClick={
+                        if(DirectBank.saveAppId(context,appIdInput)){appIdInput="";afterModeChange();message="Aplicação guardada. Toca em Autorizar banco."}
+                        else message="Isto não parece um ID de aplicação. Copia o Application ID completo (8-4-4-4-12 carateres)."
+                    },enabled=!busy&&appIdInput.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Guardar e continuar")}
+                    if(!BuildConfig.INDEPENDENTE) TextButton(onClick={afterModeChange()},enabled=!busy){Text("Voltar",color=Muted)}
+                }
+                "configuracao"->{
+                    Text("Aplicação Enable Banking: ${DirectBank.appId(context)?:"—"}",color=Ink,style=MaterialTheme.typography.bodySmall)
+                    Text("A chave privada está só neste telemóvel. Se registares outra aplicação, usa este certificado.",color=Muted,style=MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        OutlinedButton(onClick={certificateSaver.launch("carteira-enable-banking.pem")},enabled=!busy&&certificate!=null,modifier=Modifier.weight(1f)){Text("Guardar certificado")}
+                        OutlinedButton(onClick={shareCertificate()},enabled=!busy&&certificate!=null,modifier=Modifier.weight(1f)){Text("Enviar")}
+                    }
+                    if(confirmForget) Text("As contas do banco ligadas com esta aplicação deixam de sincronizar e as autorizações são revogadas."+(if(BuildConfig.INDEPENDENTE)" Depois tens de configurar outra aplicação." else " A app volta a usar o servidor da Carteira."),color=Coral,style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={
+                        if(!confirmForget) confirmForget=true
+                        else {
+                            busy=true;message=""
+                            scope.launch{
+                                withContext(Dispatchers.IO){DirectBank.forget(context)}
+                                confirmForget=false;busy=false;afterModeChange()
+                                message="Configuração esquecida."
+                            }
+                        }
+                    },enabled=!busy){Text(if(confirmForget)"Confirmar: esquecer esta aplicação" else "Esquecer esta aplicação",color=Coral)}
+                    TextButton(onClick={confirmForget=false;afterModeChange()},enabled=!busy){Text("Voltar",color=Muted)}
                 }
                 "bancos"->{
                     OutlinedTextField(query,{query=it},label={Text("Procurar banco")},singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -1624,7 +1755,7 @@ class MainActivity : ComponentActivity() {
                             busy=true;message=""
                             scope.launch{
                                 try{
-                                    val url=withContext(Dispatchers.IO){startBankLink(bankDeviceToken(context),name,"PT")}
+                                    val url=withContext(Dispatchers.IO){bankService(context).start(name,"PT")}
                                     context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
                                     step="contas";bankAccounts=emptyList()
                                     message="Depois de autorizares no banco, toca em Voltar à Carteira na página do banco."

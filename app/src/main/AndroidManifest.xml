@@ -7,12 +7,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Regresso do banco: pt.jokasman.carteira://banco?state=…&code=… (página /banco/callback do Worker). -->
+            <!-- Regresso do banco: <applicationId>://banco?state=…&code=… (página /banco/callback do Worker ou docs/ligacao-banco/). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pt.jokasman.carteira" android:host="banco" />
+                <data android:scheme="${applicationId}" android:host="banco" />
             </intent-filter>
         </activity>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true">

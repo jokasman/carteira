@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="reports" path="reports/" />
+    <!-- Certificado da aplicação Enable Banking (ligação direta), para enviar por e-mail ou mensagem. -->
+    <cache-path name="certificado" path="certificado/" />
 </paths>
