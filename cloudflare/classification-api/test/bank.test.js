@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { verify } from "node:crypto";
 
-import { BANK_RATE_LIMITS, currentPem, encryptText } from "../src/bank.js";
+import { APP_RETURN_URL, BANK_RATE_LIMITS, currentPem, encryptText } from "../src/bank.js";
 import { call, createEnv, jsonResponse, mockFetch, newPrivateKeyPem } from "./helpers.js";
 
 const DEVICE = Buffer.alloc(32, 1).toString("base64url");
@@ -27,6 +27,8 @@ function fakeEnableBanking(publicKey) {
     if (path === "/aspsps") return jsonResponse({ aspsps: [{ name: "Novo Banco", country: "PT" }, { name: "Millennium BCP", country: "PT" }] });
     if (path === "/auth") return jsonResponse({ url: "https://banco.example/autorizar?id=1" });
     if (path === "/sessions" && init.method === "POST") {
+      // Só os códigos emitidos pelo "banco" (começam por "codigo") são válidos.
+      if (!String(JSON.parse(init.body).code).startsWith("codigo")) return jsonResponse({ message: "Invalid code" }, 400);
       return jsonResponse({
         session_id: "sessao-1",
         accounts: [{ uid: "conta-1", account_id: { iban: "PT50000000000000000000000" }, name: "Conta à ordem", currency: "EUR" }],
@@ -56,6 +58,25 @@ function bankEnv() {
 }
 
 const count = (env, sql) => env.DB.sqlite.prepare(sql).get().n;
+
+/** Regresso do banco: devolve o link para a app que a página mostra (com state e code). */
+async function bankReturn(env, state, code = "codigo") {
+  const page = await call(env, `/banco/callback?state=${state}&code=${code}`, { method: "GET", origin: null });
+  assert.equal(page.status, 200, page.text);
+  const href = page.text.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&");
+  assert.ok(href.startsWith(APP_RETURN_URL + "?"), href);
+  const params = new URL(href.replace(APP_RETURN_URL, "https://app.invalid/")).searchParams;
+  return { state: params.get("state"), code: params.get("code"), page };
+}
+
+/** Fluxo completo de ligação, como a app faz: start → banco → callback → finish. */
+async function linkAccount(env, device = DEVICE, aspsp = "Novo Banco") {
+  const started = await call(env, "/api/bank/start", { body: { deviceToken: device, aspsp }, origin: null });
+  assert.equal(started.status, 200, started.text);
+  const { state } = env.DB.sqlite.prepare("SELECT state FROM bank_pending ORDER BY created_at DESC LIMIT 1").get();
+  const back = await bankReturn(env, state);
+  return call(env, "/api/bank/finish", { body: { deviceToken: device, state: back.state, code: back.code }, origin: null });
+}
 
 test("não há rotas públicas para ver ou substituir a chave privada", async () => {
   const { env } = bankEnv();
@@ -98,10 +119,19 @@ test("ligar uma conta e trazer os movimentos (assinados com a chave do secret)",
     assert.equal(started.body.url, "https://banco.example/autorizar?id=1");
     const { state } = env.DB.sqlite.prepare("SELECT state FROM bank_pending").get();
 
-    const callback = await call(env, `/banco/callback?state=${state}&code=codigo`, { method: "GET", origin: null });
-    assert.equal(callback.status, 200);
-    assert.match(callback.text, /Millennium BCP: 1 conta\(s\) autorizada\(s\)/);
+    // O regresso do banco não liga nada: só devolve o código à app deste telemóvel.
+    const back = await bankReturn(env, state);
+    assert.equal(back.code, "codigo");
+    assert.match(back.page.text, /Millennium BCP: acesso autorizado/);
+    assert.equal(count(env, "SELECT COUNT(*) AS n FROM bank_sessions"), 0);
+    assert.ok(!enableBanking.calls.some((c) => new URL(c.url).pathname === "/sessions"), "o código não foi trocado no regresso");
+
+    const finished = await call(env, "/api/bank/finish", { body: { deviceToken: DEVICE, state: back.state, code: back.code }, origin: null });
+    assert.equal(finished.status, 200, finished.text);
+    assert.deepEqual(finished.body, { aspsp: "Millennium BCP", accounts: 1 });
     assert.equal(count(env, "SELECT COUNT(*) AS n FROM bank_pending"), 0);
+    const again = await call(env, "/api/bank/finish", { body: { deviceToken: DEVICE, state: back.state, code: back.code }, origin: null });
+    assert.equal(again.status, 410, "cada pedido só se conclui uma vez");
 
     const accounts = await call(env, "/api/bank/accounts", { body: { deviceToken: DEVICE }, origin: null });
     assert.deepEqual(accounts.body.accounts.map((a) => [a.uid, a.name, a.aspsp]), [["conta-1", "Conta à ordem", "Millennium BCP"]]);
@@ -124,9 +154,7 @@ test("um dispositivo não vê as contas de outro", async () => {
   const { env } = bankEnv();
   const enableBanking = fakeEnableBanking();
   try {
-    await call(env, "/api/bank/start", { body: { deviceToken: DEVICE, aspsp: "Novo Banco" }, origin: null });
-    const { state } = env.DB.sqlite.prepare("SELECT state FROM bank_pending").get();
-    await call(env, `/banco/callback?state=${state}&code=codigo`, { method: "GET", origin: null });
+    assert.equal((await linkAccount(env)).status, 200);
     const before = enableBanking.calls.length;
 
     const accounts = await call(env, "/api/bank/accounts", { body: { deviceToken: OTHER_DEVICE }, origin: null });
@@ -141,6 +169,37 @@ test("um dispositivo não vê as contas de outro", async () => {
     const own = await call(env, "/api/bank/disconnect", { body: { deviceToken: DEVICE, accountUid: "conta-1" }, origin: null });
     assert.deepEqual(own.body.removedUids, ["conta-1"]);
     assert.equal(count(env, "SELECT COUNT(*) AS n FROM bank_sessions"), 0);
+  } finally {
+    enableBanking.restore();
+  }
+});
+
+test("um link de autorização começado noutro telemóvel não liga o banco a esse telemóvel", async () => {
+  const { env } = bankEnv();
+  const enableBanking = fakeEnableBanking();
+  try {
+    // O atacante começa uma ligação no telemóvel dele e envia o link do banco à vítima, que autoriza.
+    await call(env, "/api/bank/start", { body: { deviceToken: OTHER_DEVICE, aspsp: "Novo Banco" }, origin: null });
+    const { state } = env.DB.sqlite.prepare("SELECT state FROM bank_pending").get();
+    const back = await bankReturn(env, state, "codigo-da-vitima");
+    // O código fica no telemóvel da vítima. O atacante tem o state mas não o código, e nada ficou ligado.
+    assert.equal(count(env, "SELECT COUNT(*) AS n FROM bank_sessions"), 0);
+    const guessed = await call(env, "/api/bank/finish", { body: { deviceToken: OTHER_DEVICE, state, code: "palpite" }, origin: null });
+    assert.notEqual(guessed.status, 200);
+
+    // A app da vítima tenta concluir com o seu próprio identificador: recusado, e o pedido deixa de servir.
+    const { env: env2 } = bankEnv();
+    await call(env2, "/api/bank/start", { body: { deviceToken: OTHER_DEVICE, aspsp: "Novo Banco" }, origin: null });
+    const state2 = env2.DB.sqlite.prepare("SELECT state FROM bank_pending").get().state;
+    const back2 = await bankReturn(env2, state2, "codigo-da-vitima");
+    const before = enableBanking.calls.length;
+    const victim = await call(env2, "/api/bank/finish", { body: { deviceToken: DEVICE, state: back2.state, code: back2.code }, origin: null });
+    assert.equal(victim.status, 403);
+    assert.equal(enableBanking.calls.length, before, "o código não chegou a ser trocado");
+    const attacker = await call(env2, "/api/bank/finish", { body: { deviceToken: OTHER_DEVICE, state: back2.state, code: back2.code }, origin: null });
+    assert.equal(attacker.status, 410);
+    assert.equal(count(env2, "SELECT COUNT(*) AS n FROM bank_sessions"), 0);
+    assert.ok(back.code);
   } finally {
     enableBanking.restore();
   }
@@ -199,6 +258,32 @@ test("ligação expirada ou desconhecida no regresso do banco", async () => {
   // O texto vindo do pedido é escapado na página.
   const injected = await call(env, "/banco/callback?state=%3Cscript%3E", { method: "GET", origin: null });
   assert.doesNotMatch(injected.text, /<script>/);
+  // Recusa no banco: mostra o motivo (escapado) e o pedido deixa de servir.
+  env.DB.sqlite.prepare("INSERT INTO bank_pending (state, device_hash, aspsp, created_at) VALUES ('recusado', 'x', 'Banco', ?)").run(Date.now());
+  const refused = await call(env, "/banco/callback?state=recusado&error=%3Cb%3Enao%3C%2Fb%3E", { method: "GET", origin: null });
+  assert.equal(refused.status, 400);
+  assert.match(refused.text, /não autorizou o acesso: &lt;b&gt;nao&lt;\/b&gt;/);
+  assert.equal(count(env, "SELECT COUNT(*) AS n FROM bank_pending"), 0);
+  // O código vindo do banco é escapado no link para a app.
+  env.DB.sqlite.prepare("INSERT INTO bank_pending (state, device_hash, aspsp, created_at) VALUES ('ok', 'x', '<i>Banco</i>', ?)").run(Date.now());
+  const page = await call(env, '/banco/callback?state=ok&code=%22%3E%3Cscript%3E', { method: "GET", origin: null });
+  assert.doesNotMatch(page.text, /<script>|<i>/);
+});
+
+test("sessões com o consentimento expirado são apagadas", async () => {
+  const { env } = bankEnv();
+  const insert = env.DB.sqlite.prepare(
+    "INSERT INTO bank_sessions (session_id, device_hash, aspsp, accounts_json, valid_until, created_at) VALUES (?, 'x', 'Banco', '[]', ?, ?)");
+  const day = 86400000;
+  const iso = (ms) => new Date(ms).toISOString();
+  insert.run("expirada", iso(Date.now() - 3 * day), Date.now() - 200 * day);
+  insert.run("expirou-hoje", iso(Date.now() - 60 * 60 * 1000), Date.now() - 180 * day);
+  insert.run("valida", "2099-01-01T00:00:00.000000+00:00", Date.now() - 10 * day);
+  insert.run("antiga-sem-validade", null, Date.now() - 200 * day);
+  insert.run("recente-sem-validade", null, Date.now() - 10 * day);
+  await call(env, "/api/bank/accounts", { body: { deviceToken: DEVICE }, origin: null });
+  const left = env.DB.sqlite.prepare("SELECT session_id FROM bank_sessions ORDER BY session_id").all().map((r) => r.session_id);
+  assert.deepEqual(left, ["expirou-hoje", "recente-sem-validade", "valida"]);
 });
 
 test("chave privada: cópia antiga na D1, rotação pelo secret e serviço por configurar", async () => {

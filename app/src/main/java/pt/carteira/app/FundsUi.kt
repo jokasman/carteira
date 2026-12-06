@@ -693,6 +693,8 @@ private fun searchKey(value: String) =
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var confirmDisconnect by remember { mutableStateOf(false) }
+    // Servidor do código colado, mostrado para confirmação antes de ligar (um código falso enviaria os dados para outro sítio).
+    var confirmHost by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { if (!busy) close() },
         title = { Text("Espelho no DebtMate", color = Ink, fontWeight = FontWeight.Bold) },
@@ -701,8 +703,14 @@ private fun searchKey(value: String) =
                 Text("O DebtMate mostra, só em consulta, os teus fundos (saldos, envios e histórico de alterações) e o resumo dos orçamentos de cada mês, sem os movimentos. Só os emails que convidares no DebtMate conseguem ver.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 if (!status.linked) {
                     Text("No DebtMate, abre Carteira → Partilha → Gerar código de ligação e cola aqui o código.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(code, { code = it }, label = { Text("Código de ligação") }, placeholder = { Text("https://…#…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(code, { code = it; confirmHost = null }, label = { Text("Código de ligação") }, placeholder = { Text("https://…#…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    confirmHost?.let { host ->
+                        Text("Os teus fundos e o resumo dos orçamentos vão ser enviados para:", color = Ink, style = MaterialTheme.typography.bodySmall)
+                        Text(host, color = Ink, fontWeight = FontWeight.Bold)
+                        Text("Confirma só se este for o endereço do teu DebtMate. Se recebeste o código de outra pessoa, não ligues.", color = Coral, style = MaterialTheme.typography.bodySmall)
+                    }
                 } else {
+                    status.host?.let { Text("Servidor: $it", color = Muted, style = MaterialTheme.typography.bodySmall) }
                     Text(
                         when {
                             syncing -> "A atualizar…"
@@ -725,9 +733,15 @@ private fun searchKey(value: String) =
         },
         confirmButton = {
             if (!status.linked) TextButton(enabled = !busy, onClick = {
-                busy = true; error = ""
-                connect(code) { result -> busy = false; if (result == null) close() else error = result }
-            }) { Text(if (busy) "A ligar…" else "Ligar", color = Green, fontWeight = FontWeight.Bold) }
+                error = ""
+                if (confirmHost == null) {
+                    val link = parseMirrorCode(code)
+                    if (link == null) error = "Código inválido. Copia o código completo do DebtMate (começa por https://)." else confirmHost = link.host
+                } else {
+                    busy = true
+                    connect(code) { result -> busy = false; if (result == null) close() else error = result }
+                }
+            }) { Text(if (busy) "A ligar…" else if (confirmHost == null) "Continuar" else "Confirmar e ligar", color = Green, fontWeight = FontWeight.Bold) }
             else TextButton(onClick = close) { Text("Fechar", color = Green, fontWeight = FontWeight.Bold) }
         },
         dismissButton = { if (!status.linked) TextButton(onClick = close, enabled = !busy) { Text("Cancelar", color = Muted) } }

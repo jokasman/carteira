@@ -137,6 +137,14 @@ internal fun startBankLink(deviceToken: String, aspsp: String, country: String =
     return url
 }
 
+internal data class BankLinkResult(val aspsp: String, val accounts: Int)
+
+/** Conclui a ligação com o código devolvido pelo banco; o Worker só aceita se este telemóvel tiver começado o pedido. */
+internal fun finishBankLink(deviceToken: String, bankReturn: BankReturn): BankLinkResult {
+    val response = request("/api/bank/finish", "POST", JSONObject().put("deviceToken", deviceToken).put("state", bankReturn.state).put("code", bankReturn.code))
+    return BankLinkResult(response.optString("aspsp").ifBlank { "Banco" }, response.optInt("accounts", 0))
+}
+
 internal fun fetchBankAccounts(deviceToken: String): List<BankAccountInfo> {
     val list = request("/api/bank/accounts", "POST", JSONObject().put("deviceToken", deviceToken)).optJSONArray("accounts") ?: JSONArray()
     return (0 until list.length()).mapNotNull { index ->
