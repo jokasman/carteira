@@ -39,12 +39,15 @@ O mesmo Worker serve a ligação ao banco da app (`src/bank.js`). A app chama es
 |---|---|
 | `GET /api/bank/banks?country=PT` | 30 |
 | `POST /api/bank/start` (inicia a autorização e devolve o link do banco) | 10 |
-| `GET /banco/callback` (regresso do banco; só aceita um `state` criado há menos de 1 hora) | — |
+| `GET /banco/callback` (regresso do banco; só aceita um `state` criado há menos de 1 hora e não troca o código: mostra o link `pt.jokasman.carteira://banco?state=…&code=…` para a app) | — |
+| `POST /api/bank/finish` (a app troca o código; só aceita o `deviceToken` que começou o pedido, e cada pedido só serve uma vez) | 20 |
 | `POST /api/bank/accounts` | 200 |
 | `POST /api/bank/transactions` | 200 |
 | `POST /api/bank/disconnect` (revoga o consentimento e apaga a sessão) | 50 |
 
 - Os limites estão em `BANK_RATE_LIMITS` e usam a tabela `creation_rate_limits` com um hash diário do endereço, como a classificação. Acima do limite, a resposta é `429`.
+- Quem começa uma ligação não a consegue concluir com a autorização de outra pessoa: o código do banco vai para o telemóvel onde se autorizou, e o `finish` exige o mesmo `deviceToken` do `start`.
+- Pedidos por concluir com mais de 1 hora e sessões com o consentimento expirado há mais de um dia são apagados em cada chamada (`cleanupBank`).
 - Um dispositivo só vê, sincroniza e desliga as contas que ele próprio autorizou: pedir movimentos de outra conta dá `403`, e desligar uma conta de outro dispositivo não faz nada.
 - As tabelas `bank_config`, `bank_pending` e `bank_sessions` são criadas pelo próprio Worker na primeira chamada (o token do deploy não tem permissão para migrações D1).
 - A chave privada da aplicação Enable Banking (`ENABLE_BANKING_APP_ID` em `wrangler.jsonc`) é o secret `ENABLE_BANKING_PRIVATE_KEY`. Para a criar ou rodar, corre o workflow **Enable Banking keys** e carrega o certificado público (artefacto `Enable-Banking-certificado`) na Enable Banking. As antigas rotas `/banco/configurar`, `/api/bank/key` e `/api/bank/status` foram removidas (eram públicas e sem limite). Uma cópia cifrada antiga em `bank_config` continua a ser usada enquanto decifrar com o secret atual; depois de uma rotação, o Worker passa a usar o secret.

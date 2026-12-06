@@ -42,8 +42,8 @@ No DebtMate, abre o grupo, menu ⋮ → **Exportar para a Carteira** e guarda o 
 
 Em **Contas**, o ícone do banco num cartão de conta abre a ligação ao banco dessa conta:
 
-1. **Autorizar banco**: escolhe o banco (lista de bancos portugueses da Enable Banking). Abre-se a página do banco, onde autorizas o acesso só de leitura durante 180 dias. No fim, o banco volta à página `/banco/callback` do Worker.
-2. Escolhe a conta bancária que corresponde à conta da Carteira.
+1. **Autorizar banco**: escolhe o banco (lista de bancos portugueses da Enable Banking). Abre-se a página do banco, onde autorizas o acesso só de leitura durante 180 dias. No fim, o banco volta à página `/banco/callback` do Worker, que mostra o botão **Voltar à Carteira**.
+2. **Voltar à Carteira** abre a app, que termina a ligação. Depois escolhe a conta bancária que corresponde à conta da Carteira.
 3. **Sincronizar agora** traz os movimentos e mostra uma pré-visualização. Na primeira vez, desde o dia do último movimento dessa conta (por exemplo, o último do CSV), ou dos últimos 90 dias se a conta estiver vazia. Depois, desde a última sincronização menos 5 dias. A pré-visualização mostra o orçamento sugerido para cada despesa (regras e palavras-chave). Só é importado o que deixares marcado. Os duplicados são ignorados, mesmo que o banco mude a data de lançamento.
 4. Os movimentos ainda pendentes aparecem como **Banco · pendente** e são confirmados no mesmo registo quando o banco os lança.
 5. **Desligar do banco** revoga o consentimento na Enable Banking e apaga a sessão no Worker.
@@ -57,6 +57,9 @@ A importação por CSV continua disponível para quem não quiser ligar o banco.
 - A chave privada da aplicação Enable Banking existe só como secret do Worker (`ENABLE_BANKING_PRIVATE_KEY`), gerado pelo workflow **Enable Banking keys**. Nenhuma rota pública permite lê-la ou substituí-la.
 - Cada rota do banco tem um limite diário de pedidos por endereço de rede, contado com um hash diário (o IP não é guardado). Os limites estão em `BANK_RATE_LIMITS`, em `cloudflare/classification-api/src/bank.js`. As autorizações por concluir expiram ao fim de 1 hora.
 - Uma conta só pode ser consultada ou desligada pelo dispositivo que a autorizou.
+- A ligação só fica concluída no telemóvel que a começou. O Worker não troca o código de autorização quando o banco volta: entrega-o à app desse telemóvel (link `pt.jokasman.carteira://banco`), que o envia com o seu identificador. Assim, um link de autorização enviado por outra pessoa não lhe dá acesso ao teu banco.
+- As sessões com o consentimento expirado são apagadas automaticamente.
+- Espelho no DebtMate: antes de ligar, a app mostra o servidor para onde vão os dados e pede confirmação; recusa endereços enganadores (com utilizador ou parâmetros).
 
 ## Classificar movimentos com outra pessoa
 
@@ -86,6 +89,7 @@ Abra esta pasta no Android Studio, aguarde a sincronização do Gradle e execute
   - `BankCsvImportTest`: colunas, codificações, datas, valores e linhas repetidas dos extratos CSV;
   - `ClassificationJsonTest`: pedidos e respostas da classificação partilhada;
   - `BudgetsTest`: saldo das contas, somas ao cêntimo, gasto e limite dos orçamentos por mês.
+  - `ExternalLinksTest`: regresso do banco à app e código de ligação do espelho (servidor mostrado, endereços enganadores recusados).
   
   Os cálculos de saldos e orçamentos estão em `Budgets.kt`, fora da interface, para poderem ser testados.
 - **Worker** (Node 22, sem dependências): `npm test` em `cloudflare/classification-api/`. Simula a D1 com `node:sqlite` (aplicando as migrações) e a Enable Banking com um `fetch` falso. Cobre a classificação partilhada (validação, tokens, expiração, limite diário) e a ligação ao banco (fluxo completo, isolamento entre dispositivos, limites, chave privada).

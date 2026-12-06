@@ -1,6 +1,6 @@
 # Estado atual da Carteira
 
-Atualizado em 5 de dezembro de 2026. Última versão publicada: **1.18.0** (versionCode 44), na release `v1.18.0` de 2 de dezembro de 2026. No código: **1.18.1** (versionCode 45), com os testes, as proteções do banco no Worker e a correção do `requestId` vazio; é publicada quando chegar ao `main`.
+Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.1** (versionCode 45), na release `v1.18.1`. No código: **1.18.2** (versionCode 46), com a ligação ao banco concluída só no telemóvel que a começou; é publicada quando chegar ao `main`.
 
 ## Repositório e publicação
 
@@ -26,6 +26,7 @@ Atualizado em 5 de dezembro de 2026. Última versão publicada: **1.18.0** (vers
 - 1.16.0–1.17.1: cabeçalhos compactos e menu ⋮ em todos os ecrãs.
 - 1.18.0: relatório PDF para comparar dois meses.
 - 1.18.1: sem mudanças visíveis; cálculos de saldos e orçamentos em `Budgets.kt`, testes automáticos e recusa de pedidos de classificação com `requestId` vazio.
+- 1.18.2: a ligação ao banco termina com o botão **Voltar à Carteira** e só fica concluída no telemóvel que a começou; o espelho no DebtMate mostra o servidor e pede confirmação antes de ligar.
 
 ## Fluxo de classificação e liquidação
 
@@ -50,23 +51,25 @@ Atualizado em 5 de dezembro de 2026. Última versão publicada: **1.18.0** (vers
 
 - **Ativa desde a 1.6.0** (15 de novembro de 2026). A decisão anterior, de 8 de novembro, de abandonar a Enable Banking foi revertida pelo utilizador; a integração com Firebase não existe.
 - Na app: `BankSync.kt` (chamadas ao Worker e token do dispositivo) e `BankDialog` em `MainActivity.kt` (Contas → ícone do banco num cartão de conta). A preparação e a importação da sincronização estão no `FinanceModel` (`prepareBankSync`), também em `MainActivity.kt`.
-- No Worker: `cloudflare/classification-api/src/bank.js`. Rotas `/api/bank/banks`, `/api/bank/start`, `/banco/callback`, `/api/bank/accounts`, `/api/bank/transactions` e `/api/bank/disconnect`. O consentimento dura 180 dias.
+- No Worker: `cloudflare/classification-api/src/bank.js`. Rotas `/api/bank/banks`, `/api/bank/start`, `/banco/callback`, `/api/bank/finish`, `/api/bank/accounts`, `/api/bank/transactions` e `/api/bank/disconnect`. O consentimento dura 180 dias.
+- Fluxo (1.18.2): `start` (app) → site do banco → `/banco/callback` mostra **Voltar à Carteira** com `pt.jokasman.carteira://banco?state=…&code=…` → a app (`ExternalLinks.kt`, `MainActivity` em `singleTask` com `onNewIntent`) chama `finish` com o seu `deviceToken`. O Worker só troca o código se o `deviceToken` for o do `start`; cada pedido serve uma vez. Isto impede que alguém comece uma ligação no telemóvel dele e envie o link do banco a outra pessoa para ler as contas dela. As versões da app anteriores à 1.18.2 já não conseguem concluir ligações novas.
 - Proteções (dezembro de 2026):
   - removidas as rotas públicas `/banco/configurar`, `/api/bank/key` e `/api/bank/status`. Sem autenticação nem limite, aceitavam substituir a chave privada por qualquer chave que a Enable Banking aceitasse (por exemplo, uma antiga), faziam chamadas à Enable Banking a pedido de qualquer pessoa e mostravam o estado da aplicação;
   - limite diário por endereço de rede em cada rota (`BANK_RATE_LIMITS`: banks 30, start 10, accounts 200, transactions 200, disconnect 50), com hash diário do endereço na tabela `creation_rate_limits`;
   - as autorizações por concluir (`bank_pending`) expiram ao fim de 1 hora e são apagadas no início de cada nova autorização;
-  - um dispositivo só consegue usar as contas que ele próprio autorizou.
+  - um dispositivo só consegue usar as contas que ele próprio autorizou;
+  - a ligação só se conclui no telemóvel que a começou (dezembro de 2026, ver acima);
+  - sessões com o consentimento expirado há mais de um dia são apagadas automaticamente (`cleanupBank`).
 - Chave privada: só o secret `ENABLE_BANKING_PRIVATE_KEY`, gerado pelo workflow manual **Enable Banking keys**, que também publica o certificado público como artefacto durante 7 dias. Para rodar a chave, corre o workflow e carrega o certificado novo na Enable Banking. Se a D1 ainda tiver a cópia cifrada antiga (`bank_config`), o Worker usa-a enquanto decifrar com o secret atual; depois de uma rotação, passa a usar o secret.
 - As tabelas `bank_config`, `bank_pending` e `bank_sessions` são criadas em execução (`ensureSchema`) porque o token do deploy não tem permissão para migrações D1.
 - O Worker guarda por dispositivo (hash do token) a sessão, o banco, a lista de contas e a validade do consentimento. Os movimentos não ficam guardados no Worker.
-- Ainda por fazer: apagar sessões com o consentimento expirado (hoje só saem com **Desligar do banco**).
 
 ## Fundos
 
 - Separador **Fundos** com grupos (como o DebtMate). Desde a 1.12.0 só existem **envios** entre fundos do mesmo grupo: quem recebe fica a dever a quem enviou. Não há valor real, entradas nem saídas; saldo = a receber − a pagar, pode ser negativo. Pedido explícito do utilizador.
 - Migração 14→15: dívidas (`EMPRESTIMO`) e pagamentos (`LIQUIDACAO`) passaram a `ENVIO` na mesma direção; entradas e saídas antigas ficaram marcadas como eliminadas; no histórico, as dívidas trocaram os nomes para quem enviou → quem recebeu.
 - Lógica em `Funds.kt`, base de dados em `FinanceDb.kt` (tabelas `fund_groups`, `funds`, `fund_operations`, `fund_audit`), ecrãs em `FundsUi.kt`, ações em `FundsModel.kt`, importação do DebtMate em `FundsImport.kt` (o DebtMate exporta grupo, entidades, dívidas, pagamentos e histórico).
-- Espelho no DebtMate (1.13.0): `MirrorSync.kt` envia um snapshot (`format: carteira-mirror`, versão 1) para `POST /api/mirror/snapshot` do backend DebtMate com a chave gerada em DebtMate → Carteira → Partilha. O DebtMate guarda-o em coleções próprias (`carteira_mirrors`, `carteira_snapshots`) e mostra-o só em consulta aos emails convidados (`/carteira`). Os orçamentos são calculados com as transações da conta em vigor, como no ecrã Orçamentos.
+- Espelho no DebtMate (1.13.0): o código de ligação é lido em `ExternalLinks.kt`; desde a 1.18.2 a app mostra o servidor e pede confirmação antes de ligar, e recusa endereços com utilizador ou parâmetros. `MirrorSync.kt` envia um snapshot (`format: carteira-mirror`, versão 1) para `POST /api/mirror/snapshot` do backend DebtMate com a chave gerada em DebtMate → Carteira → Partilha. O DebtMate guarda-o em coleções próprias (`carteira_mirrors`, `carteira_snapshots`) e mostra-o só em consulta aos emails convidados (`/carteira`). Os orçamentos são calculados com as transações da conta em vigor, como no ecrã Orçamentos.
 
 ## Testes e CI
 

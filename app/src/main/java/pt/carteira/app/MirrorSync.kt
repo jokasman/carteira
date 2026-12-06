@@ -12,9 +12,8 @@ import java.util.TimeZone
 
 // Espelho no DebtMate (só consulta): a app envia uma cópia dos fundos, envios, histórico e do resumo dos
 // orçamentos (limite e gasto por mês, sem movimentos). O código de ligação é gerado no DebtMate
-// (Carteira → Partilha) e tem a forma "https://servidor#chave". A chave fica cifrada com o Android Keystore.
-
-internal data class MirrorLink(val baseUrl: String, val token: String)
+// (Carteira → Partilha) e tem a forma "https://servidor#chave" (lido em ExternalLinks.kt). A chave fica cifrada com o
+// Android Keystore. Antes de ligar, a app mostra o servidor e pede confirmação.
 
 private const val PREFS = "carteira_prefs"
 private const val LINK_KEY = "mirror_link"
@@ -22,16 +21,6 @@ private const val LAST_SYNC_KEY = "mirror_last_sync"
 private const val LAST_ERROR_KEY = "mirror_last_error"
 private const val LAST_HASH_KEY = "mirror_last_hash"
 private const val MAX_BUDGET_MONTHS = 36
-
-internal fun parseMirrorCode(code: String): MirrorLink? {
-    val clean = code.trim()
-    val index = clean.lastIndexOf('#')
-    if (index <= 0) return null
-    val url = clean.substring(0, index).trimEnd('/')
-    val token = clean.substring(index + 1).trim()
-    if (!url.startsWith("https://") || token.length < 20 || token.any { it.isWhitespace() }) return null
-    return MirrorLink(url, token)
-}
 
 private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -47,11 +36,12 @@ internal fun clearMirrorLink(context: Context) {
     prefs(context).edit().remove(LINK_KEY).remove(LAST_HASH_KEY).remove(LAST_ERROR_KEY).remove(LAST_SYNC_KEY).apply()
 }
 
-internal data class MirrorStatus(val linked: Boolean, val lastSync: Long?, val lastError: String?)
+internal data class MirrorStatus(val linked: Boolean, val lastSync: Long?, val lastError: String?, val host: String? = null)
 
 internal fun mirrorStatus(context: Context): MirrorStatus {
     val p = prefs(context)
-    return MirrorStatus(loadMirrorLink(context) != null, p.getLong(LAST_SYNC_KEY, 0L).takeIf { it > 0 }, p.getString(LAST_ERROR_KEY, null))
+    val link = loadMirrorLink(context)
+    return MirrorStatus(link != null, p.getLong(LAST_SYNC_KEY, 0L).takeIf { it > 0 }, p.getString(LAST_ERROR_KEY, null), link?.host)
 }
 
 private fun monthKey(monthStart: Long): String = SimpleDateFormat("yyyy-MM", Locale.ROOT).format(java.util.Date(monthStart))

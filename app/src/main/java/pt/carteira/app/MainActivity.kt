@@ -638,8 +638,13 @@ class FinanceModel(private val dao: FinanceDao) : ViewModel() {
     }
 }
 
+/** Regresso do banco recebido pela atividade, à espera de ser concluído pelo ecrã (CarteiraApp). */
+internal object BankReturnInbox { val pending = MutableStateFlow<BankReturn?>(null) }
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState)
+        // Ao recriar a atividade, o Android volta a entregar o mesmo intent: o regresso do banco só se trata uma vez.
+        if (savedInstanceState == null) receiveBankReturn(intent)
         val dao = FinanceDb.get(this).dao()
         setContent { MaterialTheme(colorScheme = lightColorScheme(primary=Green, background=Paper, surface=Color.White)) {
             val model: FinanceModel = viewModel(factory=object: ViewModelProvider.Factory {
@@ -650,6 +655,15 @@ class MainActivity : ComponentActivity() {
             })
             CarteiraApp(model, fundsModel)
         } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveBankReturn(intent)
+    }
+
+    private fun receiveBankReturn(intent: Intent?) {
+        parseBankReturn(intent?.dataString)?.let { BankReturnInbox.pending.value = it }
     }
 }
 
@@ -663,6 +677,20 @@ class MainActivity : ComponentActivity() {
     val prefs=remember{context.getSharedPreferences("carteira_prefs",android.content.Context.MODE_PRIVATE)}
     var activeAccountId by remember{mutableLongStateOf(prefs.getLong("active_account_id",0L))}
     var bankDialogAccount by remember{mutableStateOf<Account?>(null)}
+    // Conclui a ligação ao banco quando o site do banco devolve a autorização à app (pt.jokasman.carteira://banco).
+    var bankLinkVersion by remember{mutableIntStateOf(0)}
+    LaunchedEffect(Unit){
+        BankReturnInbox.pending.collect{bankReturn->
+            if(bankReturn==null)return@collect
+            BankReturnInbox.pending.value=null
+            val text=try{
+                val result=withContext(Dispatchers.IO){finishBankLink(bankDeviceToken(context),bankReturn)}
+                bankLinkVersion++
+                "${result.aspsp}: ${result.accounts} conta(s) autorizada(s). Escolhe agora a conta do banco na janela Banco da conta."
+            }catch(e:Exception){e.message?:"Não foi possível terminar a ligação ao banco."}
+            android.widget.Toast.makeText(context,text,android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     val activeAccount=accounts.firstOrNull{it.id==activeAccountId}?:accounts.firstOrNull()
     val accountTx=remember(transactions,activeAccount?.id){
         activeAccount?.let{a->transactions.filter{it.accountId==a.id||it.toAccountId==a.id}}?:transactions
@@ -1133,7 +1161,7 @@ class MainActivity : ComponentActivity() {
     fundNotice?.let{message->
         AlertDialog(onDismissRequest={fundNotice=null},title={Text("Fundos",color=Ink,fontWeight=FontWeight.Bold)},text={Text(message,color=Muted)},confirmButton={TextButton(onClick={fundNotice=null}){Text("OK",color=Green)}})
     }
-    bankDialogAccount?.let{account->BankDialog(account,model,budgets,closedKeys){bankDialogAccount=null}}
+    bankDialogAccount?.let{account->BankDialog(account,model,budgets,closedKeys,bankLinkVersion){bankDialogAccount=null}}
     pendingBudgetArchive?.let { budget ->
         val affected=transactions.count{it.kind=="Despesa"&&it.budgetId==budget.id&&currentMonthStart(it.date)>=archiveFromMonth}
         AlertDialog(
@@ -1462,7 +1490,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun BankDialog(account:Account,model:FinanceModel,budgets:List<Budget>,closedKeys:Set<Pair<Long,Long>>,close:()->Unit){
+@Composable private fun BankDialog(account:Account,model:FinanceModel,budgets:List<Budget>,closedKeys:Set<Pair<Long,Long>>,linkVersion:Int,close:()->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var linked by remember{mutableStateOf(bankLinkedUid(context,account.id))}
@@ -1494,6 +1522,9 @@ class MainActivity : ComponentActivity() {
             busy=false
         }
     }
+    // Ligação concluída pelo regresso do banco com esta janela aberta: mostra logo as contas autorizadas.
+    val openedAtVersion=remember{linkVersion}
+    LaunchedEffect(linkVersion){ if(linkVersion>openedAtVersion&&step!="ligada"&&step!="previa") loadAccounts() }
     AlertDialog(
         onDismissRequest={if(!busy)close()},
         title={Text("Banco · ${account.name}",color=Ink,fontWeight=FontWeight.Bold)},
@@ -1582,7 +1613,7 @@ class MainActivity : ComponentActivity() {
                 }
                 "inicio"->{
                     Text("1. Toca em Autorizar banco, escolhe o banco e autoriza no site do banco.",color=Ink)
-                    Text("2. Volta a esta janela e escolhe a conta do banco que corresponde a ${account.name}.",color=Ink)
+                    Text("2. No fim, toca em Voltar à Carteira e escolhe a conta do banco que corresponde a ${account.name}.",color=Ink)
                     Button(onClick={loadBanks()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Autorizar banco")}
                     OutlinedButton(onClick={loadAccounts()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Já autorizei: escolher conta")}
                 }
@@ -1596,7 +1627,7 @@ class MainActivity : ComponentActivity() {
                                     val url=withContext(Dispatchers.IO){startBankLink(bankDeviceToken(context),name,"PT")}
                                     context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
                                     step="contas";bankAccounts=emptyList()
-                                    message="Depois de autorizares no banco, volta aqui e toca em Atualizar."
+                                    message="Depois de autorizares no banco, toca em Voltar à Carteira na página do banco."
                                 }catch(e:Exception){message=e.message?:"Não foi possível iniciar a autorização."}
                                 busy=false
                             }
