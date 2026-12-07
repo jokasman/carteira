@@ -100,6 +100,8 @@ data class BudgetKeyword(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
     @Query("SELECT * FROM budgets ORDER BY id") suspend fun allBudgets(): List<Budget>
     @Query("SELECT * FROM budgets WHERE id = :id LIMIT 1") suspend fun budgetById(id: Long): Budget?
     @Query("SELECT * FROM budget_periods") fun budgetPeriods(): Flow<List<BudgetPeriod>>
+    @Query("SELECT * FROM budget_periods") suspend fun allBudgetPeriods(): List<BudgetPeriod>
+    @Query("SELECT * FROM transactions") suspend fun allTransactions(): List<FinanceTransaction>
     @Query("SELECT * FROM budget_closures") fun budgetClosures(): Flow<List<BudgetClosure>>
     @Query("SELECT * FROM budget_keywords ORDER BY keyword") fun budgetKeywords(): Flow<List<BudgetKeyword>>
     @Query("SELECT * FROM budget_keywords") suspend fun allBudgetKeywords(): List<BudgetKeyword>

@@ -12,11 +12,11 @@ explicadas ao utilizador, no `README.md`. Mantém este ficheiro atualizado quand
   (contas virtuais com envios entre si, ao estilo do DebtMate) e **Contas** (saldos e ligação ao banco).
 - Os movimentos chegam pela **ligação ao banco** (Enable Banking, PSD2, só leitura) ou por **extratos CSV**.
 - Extras: classificação de movimentos por outra pessoa (página web + Worker), espelho dos fundos no DebtMate,
-  relatórios PDF, partilha por WhatsApp e cópia de segurança de todos os dados.
+  relatórios PDF, partilha por WhatsApp, cópia de segurança de todos os dados e cópia + resumo semanais por e-mail.
 - Duas versões do mesmo código (*product flavors*): **principal** (`pt.jokasman.carteira`, a do dono) e
   **independente** (`pt.jokasman.carteira.independente`, para outras pessoas; banco sempre pela aplicação Enable
   Banking da própria pessoa).
-- Versão atual: `versionName`/`versionCode` em `app/build.gradle.kts` (1.19.0 / 47). Base de dados Room v17.
+- Versão atual: `versionName`/`versionCode` em `app/build.gradle.kts` (1.20.0 / 48). Base de dados Room v17.
 
 ## Mapa dos ficheiros
 
@@ -38,14 +38,16 @@ App em `app/src/main/java/pt/carteira/app/` (pacote `pt.carteira.app`):
 | `Funds.kt`, `FundsImport.kt` | ~250, ~200 | Fundos: entidades, saldos, modo simplificado, histórico; importação de um grupo do DebtMate. Testados. |
 | `FundsModel.kt`, `FundsUi.kt` | ~175, ~750 | ViewModel e ecrãs dos Fundos (incluindo o diálogo do espelho). |
 | `MirrorSync.kt` | ~160 | Espelho no DebtMate: envia um resumo dos fundos e orçamentos para o servidor do DebtMate. |
-| `Backup.kt`, `BackupFormat.kt` | ~110, 25 | Cópia de segurança: exportar/restaurar o ficheiro da base de dados; validação do ficheiro (testada). |
+| `Backup.kt`, `BackupFormat.kt` | ~110, ~35 | Cópia de segurança: exportar/restaurar o ficheiro da base de dados; validação do ficheiro e nomes/limpeza das cópias semanais (testados). |
+| `WeeklySummary.kt` | ~190 | Texto do resumo semanal (orçamentos, saldos dos fundos, movimentos novos desde o último, `SummaryState`) e `nextWeeklyRun`. Testado. |
+| `WeeklyBackup.kt`, `WeeklyBackupUi.kt` | ~210, ~100 | Tarefa de segunda-feira às 8:00 (WorkManager, `WeeklyWorker`, que marca a seguinte), cópia na pasta escolhida (SAF), notificação, abrir o e-mail (`ACTION_SEND` + seletor `mailto:`); diálogo das definições. |
 
 Outros:
 
 | Caminho | O que é |
 |---|---|
-| `app/src/test/java/pt/carteira/app/` | Testes JUnit 4 na JVM (com `org.json` real): Funds, DebtMateImport, BankCsvImport, ClassificationJson, Budgets, ExternalLinks, EnableBanking, BackupFormat. |
-| `app/src/main/AndroidManifest.xml`, `res/xml/` | Atividade `singleTask` com o esquema `${applicationId}://banco`; `FileProvider`; regras de cópia (as preferências `carteira_prefs` ficam fora). |
+| `app/src/test/java/pt/carteira/app/` | Testes JUnit 4 na JVM (com `org.json` real): Funds, DebtMateImport, BankCsvImport, ClassificationJson, Budgets, ExternalLinks, EnableBanking, BackupFormat, WeeklySummary. |
+| `app/src/main/AndroidManifest.xml`, `res/xml/` | Atividade `singleTask` com o esquema `${applicationId}://banco` (e a ação `RESUMO_SEMANAL` da notificação); `FileProvider`; regras de cópia (as preferências `carteira_prefs` ficam fora). |
 | `cloudflare/classification-api/` | Cloudflare Worker + D1: API da classificação (`src/index.js`) e do banco em modo servidor (`src/bank.js`). Testes `node --test` em `test/`. Tem o seu `README.md`. Também serve `docs/` como *assets*. |
 | `docs/` (GitHub Pages, `https://jokasman.github.io/carteira/`) | `classificacao/` (página da classificação), `ligacao-banco/` (página estática de regresso do banco no modo direto), `privacidade.html`/`termos.html` (usadas no registo na Enable Banking), `estado-atual.md`, `versao-independente.md` (guia de instalação para outra pessoa). |
 | `.github/workflows/` | `tests.yml` (cada push), `build-apk.yml` (APKs e releases), `deploy-worker.yml` (Worker), `enable-banking-keys.yml` (chave do Worker, manual). |
@@ -80,6 +82,8 @@ Outros:
   O token do telemóvel, o código do espelho e a chave do modo direto ficam no Keystore ou cifrados com ele.
 - **Worker**: limites diários por rota (`BANK_RATE_LIMITS`); as tabelas do banco são criadas pelo próprio Worker
   (`ensureSchema`), porque o token do deploy não aplica migrações D1.
+- **Resumo semanal**: nunca enviar por servidor; a app só abre a aplicação de e-mail do telemóvel. O endereço é escrito
+  pela pessoa no ecrã (nunca no código).
 - Ao mudar ficheiros da app, sobe `versionName` e `versionCode` em `app/build.gradle.kts`.
 
 ## Testes e compilação

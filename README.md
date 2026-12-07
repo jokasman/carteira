@@ -19,6 +19,7 @@ Aplicação nativa Android de finanças pessoais, construída com Kotlin, Jetpac
 - Interface em português e valores em euros.
 - Fundos: dinheiro posto de parte para um fim (ex.: manutenção do carro), com saldo próprio, separado dos movimentos do banco.
 - Cópia de segurança (**Contas** → ⋮): guarda todos os dados num ficheiro e restaura-os, para reinstalar a app ou mudar de telemóvel. Ver [Cópia de segurança](#cópia-de-segurança).
+- Cópia e resumo semanais (**Contas** → ⋮ → **Cópia e resumo semanais**): à segunda-feira, cópia automática numa pasta e notificação que abre o e-mail com o resumo da semana. Ver [Cópia e resumo semanais](#cópia-e-resumo-semanais).
 - Duas versões: a **principal** e a **independente**, para outras pessoas, que se liga ao banco com a aplicação Enable Banking da própria pessoa. Ver [Versão independente](#versão-independente).
 
 ## Fundos
@@ -91,6 +92,21 @@ Em **Contas** → ⋮: **Guardar cópia de todos os dados** grava o ficheiro da 
 - Os dados atuais só são apagados depois de a cópia estar no lugar; se algo falhar, voltam.
 - O ficheiro não é cifrado e tem todos os dados: guardar num sítio seguro.
 - A ligação ao banco não vai na cópia (fica nas preferências e no Keystore): num telemóvel novo, liga-se o banco outra vez.
+
+### Cópia e resumo semanais
+
+Em **Contas** → ⋮ → **Cópia e resumo semanais** (`WeeklyBackup.kt`, `WeeklyBackupUi.kt`). Todas as segundas-feiras, por volta das 8:00 (WorkManager; o Android pode atrasar um pouco se o telemóvel estiver em poupança de energia):
+
+1. se houver pasta escolhida, a app guarda lá uma cópia de todos os dados (`carteira-semanal-AAAA-MM-DD.db`, o mesmo formato da cópia manual) e apaga as mais antigas, ficando as últimas 8. Os outros ficheiros da pasta nunca são tocados;
+2. mostra uma notificação. Ao tocar nela, abre-se a aplicação de e-mail (por exemplo, o Gmail) com o resumo já escrito e o destinatário preenchido; basta carregar em **Enviar**.
+
+O resumo (`WeeklySummary.kt`, testado) é texto simples, com:
+
+- cada orçamento do mês (ou dos dois meses, na mudança de mês): valor previsto, usado e quanto falta ou foi excedido;
+- o saldo de cada fundo, por grupo;
+- os movimentos dos orçamentos e os envios entre fundos (criados, alterados ou eliminados) desde o último resumo. Também aparecem movimentos com data antiga que só entraram depois (importados do banco mais tarde ou postos num orçamento depois).
+
+Não há servidor: o e-mail sai da conta de e-mail do telemóvel e funciona igual na versão independente. O resumo conta como enviado quando o e-mail é aberto (a app não sabe se se carregou em Enviar). O primeiro resumo mostra os últimos 7 dias. Também há **Enviar resumo agora** e **Guardar cópia agora**. As definições ficam em `carteira_prefs` (fora das cópias); no Android 13 ou mais recente é preciso autorizar as notificações.
 
 ## Classificar movimentos com outra pessoa
 

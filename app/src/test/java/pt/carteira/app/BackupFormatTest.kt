@@ -45,4 +45,14 @@ class BackupFormatTest {
         val name = backupFileName(System.currentTimeMillis())
         assertTrue(Regex("carteira-copia-\\d{4}-\\d{2}-\\d{2}\\.db").matches(name))
     }
+
+    @Test
+    fun `cópias semanais, ficam as 8 mais recentes e os outros ficheiros não se tocam`() {
+        assertTrue(Regex("carteira-semanal-\\d{4}-\\d{2}-\\d{2}\\.db").matches(weeklyBackupFileName(System.currentTimeMillis())))
+        val weekly = (1..10).map { "carteira-semanal-2026-%02d-07.db".format(it) }
+        val others = listOf("carteira-copia-2026-01-01.db", "notas.txt", "carteira-semanal-2026-01-07 (1).db")
+        val delete = weeklyBackupsToDelete((others + weekly).shuffled())
+        assertEquals(listOf("carteira-semanal-2026-02-07.db", "carteira-semanal-2026-01-07.db"), delete)
+        assertEquals(emptyList<String>(), weeklyBackupsToDelete(weekly.take(8)))
+    }
 }
