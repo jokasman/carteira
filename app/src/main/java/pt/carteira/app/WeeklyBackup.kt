@@ -102,9 +102,10 @@ internal object WeeklyBackup {
             val resolver = context.contentResolver
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            val files = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
-                ?.use { c -> buildList { while (c.moveToNext()) add(c.getString(1).orEmpty() to DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))) } }
+            val cursor = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
                 ?: error("a pasta não está disponível")
+            val files = mutableListOf<Pair<String, Uri>>()
+            cursor.use { c -> while (c.moveToNext()) files.add(c.getString(1).orEmpty() to DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))) }
             val name = weeklyBackupFileName(now)
             // No mesmo dia, a cópia nova substitui a desse dia.
             val target = files.firstOrNull { it.first == name }?.second
