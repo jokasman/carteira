@@ -47,7 +47,7 @@ Em **Contas**, o ícone do banco num cartão de conta abre a ligação ao banco 
 
 1. **Autorizar banco**: escolhe o banco (lista de bancos portugueses da Enable Banking). Abre-se a página do banco, onde autorizas o acesso só de leitura durante 180 dias. No fim, o banco volta à página `/banco/callback` do Worker, que mostra o botão **Voltar à Carteira**.
 2. **Voltar à Carteira** abre a app, que termina a ligação. Depois escolhe a conta bancária que corresponde à conta da Carteira.
-3. **Sincronizar agora** traz os movimentos e mostra uma pré-visualização. Na primeira vez, desde o dia do último movimento dessa conta (por exemplo, o último do CSV), ou dos últimos 90 dias se a conta estiver vazia. Depois, desde a última sincronização menos 5 dias. A pré-visualização mostra o orçamento sugerido para cada despesa (regras e palavras-chave). Só é importado o que deixares marcado. Os duplicados são ignorados, mesmo que o banco mude a data de lançamento.
+3. **Sincronizar agora** traz os movimentos e mostra uma pré-visualização. Na primeira vez, desde o dia do último movimento dessa conta (por exemplo, o último do CSV), ou dos últimos 90 dias se a conta estiver vazia. Depois, desde a última sincronização menos 5 dias. A pré-visualização mostra o orçamento sugerido para cada despesa (regras e palavras-chave). Só é importado o que deixares marcado. Os duplicados são ignorados, mesmo que o banco mude a data de lançamento, que se volte a ligar o banco (a ligação nova tem outro identificador) ou que o movimento já tenha sido dividido (as partes ficam com a mesma chave de importação e conta a soma delas). Ver `BankImportMatch.kt`.
 4. Os movimentos ainda pendentes aparecem como **Banco · pendente** e são confirmados no mesmo registo quando o banco os lança.
 5. **Desligar do banco** revoga o consentimento na Enable Banking e apaga a sessão no Worker.
 
@@ -134,6 +134,7 @@ Abra esta pasta no Android Studio, aguarde a sincronização do Gradle e execute
   - `FundsTest`: saldos, compensação entre pares, modo simplificado, validação e histórico dos envios;
   - `DebtMateImportTest`: leitura do ficheiro do DebtMate, saldos iguais aos do DebtMate e reimportação sem duplicados;
   - `BankCsvImportTest`: colunas, codificações, datas, valores e linhas repetidas dos extratos CSV;
+  - `BankImportMatchTest`: repetidos na sincronização com o banco (nova ligação, movimentos divididos, pendentes confirmados);
   - `ClassificationJsonTest`: pedidos e respostas da classificação partilhada;
   - `BudgetsTest`: saldo das contas, somas ao cêntimo, gasto e limite dos orçamentos por mês.
   - `ExternalLinksTest`: regresso do banco à app (esquema de cada versão) e código de ligação do espelho (servidor mostrado, endereços enganadores recusados);

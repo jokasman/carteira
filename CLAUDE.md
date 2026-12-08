@@ -16,7 +16,7 @@ explicadas ao utilizador, no `README.md`. Mantém este ficheiro atualizado quand
 - Duas versões do mesmo código (*product flavors*): **principal** (`pt.jokasman.carteira`, a do dono) e
   **independente** (`pt.jokasman.carteira.independente`, para outras pessoas; banco sempre pela aplicação Enable
   Banking da própria pessoa).
-- Versão atual: `versionName`/`versionCode` em `app/build.gradle.kts` (1.20.0 / 48). Base de dados Room v17.
+- Versão atual: `versionName`/`versionCode` em `app/build.gradle.kts` (1.20.1 / 49). Base de dados Room v17.
 
 ## Mapa dos ficheiros
 
@@ -27,6 +27,7 @@ App em `app/src/main/java/pt/carteira/app/` (pacote `pt.carteira.app`):
 | `MainActivity.kt` | ~2600 | Quase toda a app: `FinanceModel` (ViewModel: movimentos, orçamentos, CSV, classificação, `prepareBankSync`/`applyBankSync`), `MainActivity` (recebe o regresso do banco), `CarteiraApp` (navegação, menu ⋮ por ecrã, cópia de segurança) e todos os ecrãs e diálogos, exceto os dos Fundos (`TransactionsPage`, `BudgetsPage`, `BankDialog`, `TransactionDialog`, ...). |
 | `FinanceDb.kt` | ~375 | Entidades Room (`accounts`, `transactions`, `budgets`, `budget_periods`, `budget_rules`, `budget_closures`, `budget_keywords`, `categories` e tabelas dos fundos), `FinanceDao`, migrações 1→17, `FinanceDb.NAME`/`VERSION`. |
 | `Budgets.kt` | 44 | Cálculos de saldos e orçamentos (BigDecimal, ao cêntimo). Sem interface: testado. |
+| `BankImportMatch.kt` | ~120 | Chaves dos movimentos do banco (`bankImportKeys`, formato fixo), identidade sem o uid da sessão (`importIdentity`), chave das partes de um movimento dividido (`splitPartKey`) e deteção de repetidos e pendentes confirmados (`planBankImport`). Testado. |
 | `BankSync.kt` | ~215 | Banco: interface `BankService` e escolha do modo (`bankService`, `bankUsesDirect`), modo **servidor** (chamadas ao Worker com o token do telemóvel cifrado no Keystore), ligações conta↔banco nas preferências, `completeBankReturn`. |
 | `EnableBanking.kt` | ~210 | Modo **direto** sem Android (testado): JWT RS256, pedidos e leitura das respostas da Enable Banking, conversão dos movimentos (mesmas regras do Worker), sessões. `DIRECT_REDIRECT_URL`. |
 | `DirectBank.kt` | ~185 | Modo direto com Android: chave RSA no Android Keystore, certificado, pedidos HTTP, sessões e pedido por concluir nas preferências. |
@@ -46,7 +47,7 @@ Outros:
 
 | Caminho | O que é |
 |---|---|
-| `app/src/test/java/pt/carteira/app/` | Testes JUnit 4 na JVM (com `org.json` real): Funds, DebtMateImport, BankCsvImport, ClassificationJson, Budgets, ExternalLinks, EnableBanking, BackupFormat, WeeklySummary. |
+| `app/src/test/java/pt/carteira/app/` | Testes JUnit 4 na JVM (com `org.json` real): Funds, DebtMateImport, BankCsvImport, ClassificationJson, Budgets, ExternalLinks, EnableBanking, BackupFormat, WeeklySummary, BankImportMatch. |
 | `app/src/main/AndroidManifest.xml`, `res/xml/` | Atividade `singleTask` com o esquema `${applicationId}://banco` (e a ação `RESUMO_SEMANAL` da notificação); `FileProvider`; regras de cópia (as preferências `carteira_prefs` ficam fora). |
 | `cloudflare/classification-api/` | Cloudflare Worker + D1: API da classificação (`src/index.js`) e do banco em modo servidor (`src/bank.js`). Testes `node --test` em `test/`. Tem o seu `README.md`. Também serve `docs/` como *assets*. |
 | `docs/` (GitHub Pages, `https://jokasman.github.io/carteira/`) | `classificacao/` (página da classificação), `ligacao-banco/` (página estática de regresso do banco no modo direto), `privacidade.html`/`termos.html` (usadas no registo na Enable Banking), `estado-atual.md`, `versao-independente.md` (guia de instalação para outra pessoa). |
@@ -64,7 +65,10 @@ Outros:
   começou há menos de 1 hora, uma vez.
 - As ligações conta↔banco são por modo (`bank_link_<id>` e `bank_direct_link_<id>` em `carteira_prefs`).
 - A sincronização mostra sempre uma pré-visualização antes de gravar; os repetidos detetam-se por `importKey`
-  (`eb:` lançados, `ebp:` pendentes, que são confirmados no mesmo registo).
+  (`eb:<uid>:<resumo>` lançados, `ebp:` pendentes, que são confirmados no mesmo registo) em `BankImportMatch.kt`.
+  O `uid` muda quando se volta a ligar o banco: compara-se a identidade (sem o uid). **Não mudar o formato das chaves**
+  (os movimentos já importados voltariam a entrar). Ao dividir um movimento, as outras partes têm de ficar com
+  `splitPartKey(chave)` (mesma identidade + `#…`), senão a sincronização volta a importar o original.
 
 ## Regras (não partir)
 
@@ -107,6 +111,8 @@ cd cloudflare/classification-api && npm test                       # Worker (Nod
 
 - Textos da app, comentários, commits e documentação em português de Portugal (ecrã, telemóvel, ficheiro, guardar).
 - Código Compose compacto, no estilo dos ficheiros existentes; não reformatar ficheiros inteiros.
-- Commits pequenos e descritivos; PR para `main` com resumo, riscos e o que foi ou não verificado.
+- Commits pequenos e descritivos; PR para `main` com resumo, riscos e o que foi ou não verificado (e merge: ver a regra abaixo).
 - APKs nunca entram no Git. Regra do utilizador: guardar APKs novos em **Ambiente de Trabalho/Carteira APKs**.
+- **Regra do utilizador: no fim de cada alteração, fazer sempre o PR para `main`, o merge (depois de o CI passar) e
+  enviar os links dos APKs finais da release (`Carteira.apk` e `Carteira-independente.apk`), sem perguntar.**
 - Privacidade primeiro: sem analytics nem serviços de terceiros além da Enable Banking, Cloudflare e GitHub Pages.

@@ -203,72 +203,30 @@ class FinanceModel(private val dao: FinanceDao) : ViewModel() {
             }.let{day->bankDayKey(System.currentTimeMillis()).let{today->if(day>today)today else day}}
             val response=withContext(Dispatchers.IO){bankService(context).transactions(uid,fromDay)}
             val incoming=response.transactions
-            // Inclui alguns dias antes para reconhecer repetidos cuja data de movimento difere da data de lançamento.
-            val existing=dao.accountTransactionsSince(accountId,(bankDayToMillis(fromDay)?:0L)-5L*86400000)
-            fun cents(value:Double)=BigDecimal.valueOf(kotlin.math.abs(value)).setScale(2,RoundingMode.HALF_UP).movePointRight(2).toLong()
-            fun signedCents(t:FinanceTransaction):Long{
-                val c=cents(t.amount)
-                return when(t.kind){"Despesa"->-c;"Receita"->c;"Transferência"->if(t.accountId==accountId)-c else c;else->if(t.amount<0)-c else c}
-            }
-            val existingKeys=existing.mapNotNull{it.importKey}.toSet()
-            val pendingPrefix="ebp:$uid:"
-            // Movimentos pendentes já gravados: quando o banco os confirma, atualiza-se a mesma linha (mantém o orçamento escolhido).
-            val pendingRows=existing.filter{it.importKey?.startsWith(pendingPrefix)==true}.toMutableList()
-            // Movimentos já existentes (CSV, manuais ou do banco) por valor; cada um só pode corresponder a um movimento do banco.
-            val pool=existing.filter{it.importKey?.startsWith(pendingPrefix)!=true}.groupBy({signedCents(it)},{it}).mapValues{it.value.toMutableList()}.toMutableMap()
-            fun consume(signed:Long,days:List<Long>,keyMatch:String?=null):Boolean{
-                val list=pool[signed]?:return false
-                val candidate=(keyMatch?.let{k->list.firstOrNull{it.importKey==k}})
-                    ?:list.filter{r->days.any{d->kotlin.math.abs(r.date-d)<=4L*86400000}}.minByOrNull{r->days.minOf{d->kotlin.math.abs(r.date-d)}}
-                    ?:return false
-                list.remove(candidate);return true
-            }
-            val occurrences=HashMap<String,Int>()
-            data class Prepared(val tx:BankTransaction,val signed:Long,val key:String)
-            val prepared=incoming.map{t->
-                val signed=if(t.amount<0)-cents(t.amount) else cents(t.amount)
-                val base=(if(t.pending)"P|" else "")+(t.id?:"${t.date}|$signed|${normalizeMovementKey(t.description)}")
-                val n=(occurrences[base]?:0)+1;occurrences[base]=n
-                val digest=java.security.MessageDigest.getInstance("SHA-256").digest("$base|$n".toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 0xff)}
-                Prepared(t,signed,(if(t.pending)"ebp:" else "eb:")+"$uid:$digest")
-            }
-            var duplicates=0
-            val confirmations=mutableListOf<FinanceTransaction>()
-            val remaining=prepared.filter{p->
-                if(p.key in existingKeys){
-                    duplicates++
-                    if(!p.tx.pending) consume(p.signed,emptyList(),p.key)
-                    else pendingRows.removeAll{it.importKey==p.key}
-                    false
-                } else true
-            }
-            val fresh=remaining.filter{p->
-                if(!p.tx.pending){
-                    val bookedDay=bankDayToMillis(p.tx.date)!!
-                    val match=pendingRows.filter{r->signedCents(r)==p.signed&&kotlin.math.abs(r.date-bookedDay)<=7L*86400000}.minByOrNull{kotlin.math.abs(it.date-bookedDay)}
-                    if(match!=null){
-                        pendingRows.remove(match)
-                        confirmations+=match.copy(importKey=p.key,date=bookedDay)
-                        return@filter false
-                    }
-                }
-                val days=listOfNotNull(bankDayToMillis(p.tx.date),bankDayToMillis(p.tx.bookingDate)).distinct()
-                if(consume(p.signed,days)){duplicates++;false} else true
-            }
+            // Repetidos e pendentes confirmados: BankImportMatch.kt (compara pela chave sem o uid da sessão do banco, que muda
+            // quando se volta a ligar o banco, e pela soma das partes dos movimentos divididos).
+            val prepared=bankImportKeys(incoming,uid)
+            // Movimentos já gravados desde uns dias antes do mais antigo recebido (alguns bancos devolvem mais do que o pedido).
+            val earliest=(incoming.flatMap{listOfNotNull(bankDayToMillis(it.date),bankDayToMillis(it.bookingDate))}+listOfNotNull(bankDayToMillis(fromDay))).minOrNull()?:0L
+            val existing=dao.accountTransactionsSince(accountId,earliest-7L*86400000)
+            val plan=planBankImport(prepared,existing,accountId)
+            val duplicates=plan.duplicates
+            val confirmations=plan.confirmations
+            val fresh=plan.fresh
             val rules=dao.allBudgetRules().associateBy{it.merchantKey}
             val allBudgets=dao.allBudgets().associateBy{it.id}
             val closedMonths=dao.allBudgetClosures().map{it.budgetId to it.monthStart}.toSet()
             val keywords=dao.allBudgetKeywords()
             val rows=fresh.map{p->
                 val date=bankDayToMillis(p.tx.date)!!
-                val expense=p.signed<0
+                val expense=p.signedCents<0
                 val month=currentMonthStart(date)
                 fun usable(id:Long)=allBudgets[id]?.let{b->budgetVisibleInMonth(b,month)&&(b.id to month) !in closedMonths}==true
                 val ruleBudget=if(expense)rules[normalizeMovementKey(p.tx.description)]?.budgetId?.takeIf{usable(it)} else null
                 val budgetId=ruleBudget?:(if(expense)keywordBudgetFor(p.tx.description,keywords,::usable) else null)
                 FinanceTransaction(
                     title=p.tx.description,
-                    amount=kotlin.math.abs(p.signed)/100.0,
+                    amount=kotlin.math.abs(p.signedCents)/100.0,
                     kind=if(expense)"Despesa" else "Receita",
                     category=if(expense)"Outros" else "Outros rendimentos",
                     accountId=accountId,
@@ -480,7 +438,7 @@ class FinanceModel(private val dao: FinanceDao) : ViewModel() {
                     title=part.title.trim(),
                     amount=sign*part.amount,
                     budgetId=part.budgetId,
-                    importKey=if(index==0)source.importKey else null,
+                    importKey=if(index==0)source.importKey else splitPartKey(source.importKey),
                     active=settlementIncomeId==null,
                     settlementRevenueId=settlementIncomeId
                 )
@@ -625,9 +583,10 @@ class FinanceModel(private val dao: FinanceDao) : ViewModel() {
                 val secondMovement=original.copy(
                     id=0,title=secondTitle.trim(),amount=if(sign<0)-second else second,
                     budgetId=if(original.kind=="Despesa")secondBudgetId else null,
-                    importKey=null
+                    importKey=splitPartKey(original.importKey)
                 )
-                // Keep the source import key only on the first part; re-imports are then ignored by the unique key.
+                // As duas partes ficam com a mesma identidade de importação (a segunda com um sufixo "#…"): a sincronização
+                // com o banco e o CSV reconhecem o movimento original e não o voltam a importar (BankImportMatch.kt).
                 dao.splitTransaction(firstMovement,secondMovement)
                 true
             }
