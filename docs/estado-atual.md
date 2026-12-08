@@ -1,6 +1,6 @@
 # Estado atual da Carteira
 
-Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.2** (versionCode 46), na release `v1.18.2`. No código: **1.19.0** (versionCode 47), com a ligação direta à Enable Banking, a versão independente e a cópia de segurança; é publicada quando chegar ao `main`.
+Atualizado em 7 de dezembro de 2026. Última versão publicada: **1.19.0** (versionCode 47), na release `v1.19.0`. No código: **1.20.0** (versionCode 48), com a cópia e o resumo semanais; é publicada quando chegar ao `main`.
 
 ## Repositório e publicação
 
@@ -30,6 +30,7 @@ Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.2** (vers
 - 1.18.1: sem mudanças visíveis; cálculos de saldos e orçamentos em `Budgets.kt`, testes automáticos e recusa de pedidos de classificação com `requestId` vazio.
 - 1.18.2: a ligação ao banco termina com o botão **Voltar à Carteira** e só fica concluída no telemóvel que a começou; o espelho no DebtMate mostra o servidor e pede confirmação antes de ligar.
 - 1.19.0: **ligação direta** à Enable Banking com uma aplicação Enable Banking própria (chave no Android Keystore, sem o Worker); **versão independente** (`Carteira-independente.apk`, `pt.jokasman.carteira.independente`) para outras pessoas, que usa sempre a ligação direta; **cópia de segurança** de todos os dados (guardar e restaurar). A base de dados não mudou (v17).
+- 1.20.0: **cópia e resumo semanais** (`WeeklyBackup.kt`, `WeeklyBackupUi.kt`, `WeeklySummary.kt`): à segunda-feira por volta das 8:00 (WorkManager), cópia automática de todos os dados numa pasta escolhida (ficam as últimas 8) e notificação que abre o e-mail com o resumo (orçamentos previsto/usado, saldo dos fundos, movimentos dos orçamentos e dos fundos desde o último resumo). Sem servidor, nas duas versões. A base de dados não mudou (v17).
 
 ## Fluxo de classificação e liquidação
 
@@ -78,7 +79,7 @@ Atualizado em 6 de dezembro de 2026. Última versão publicada: **1.18.2** (vers
 
 ## Testes e CI
 
-- App: `gradle testPrincipalDebugUnitTest testIndependenteDebugUnitTest` (JUnit 4 e `org.json` real na JVM). Cobre os Fundos, a importação do DebtMate, a importação CSV, os ficheiros da classificação, os cálculos de saldos e orçamentos (`Budgets.kt`), os links externos, a ligação direta à Enable Banking (`EnableBanking.kt`) e a validação das cópias de segurança (`BackupFormat.kt`). O código com Android (Keystore, rede, ecrãs) não tem testes automáticos: verificar num telemóvel.
+- App: `gradle testPrincipalDebugUnitTest testIndependenteDebugUnitTest` (JUnit 4 e `org.json` real na JVM). Cobre os Fundos, a importação do DebtMate, a importação CSV, os ficheiros da classificação, os cálculos de saldos e orçamentos (`Budgets.kt`), os links externos, a ligação direta à Enable Banking (`EnableBanking.kt`) a validação e os nomes das cópias de segurança (`BackupFormat.kt`) e o resumo semanal (`WeeklySummary.kt`: conteúdo, movimentos novos, próxima segunda-feira às 8h, também com mudança de hora). O código com Android (Keystore, rede, ecrãs) não tem testes automáticos: verificar num telemóvel.
 - Worker: `npm test` em `cloudflare/classification-api` (Node 22, `node --test`, D1 simulada com `node:sqlite`, Enable Banking simulada).
 - Workflow **Testes** (`.github/workflows/tests.yml`) em cada push, em qualquer branch. **Build Android APK** corre os testes das duas versões antes de compilar; **Deploy classification Worker** corre `npm test` antes de publicar.
 - Os testes encontraram e corrigiram um erro: um pedido ou resposta de classificação com `requestId` vazio era aceite pela app. O Worker já o recusava.

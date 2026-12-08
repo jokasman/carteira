@@ -643,7 +643,7 @@ internal object BankReturnInbox { val pending = MutableStateFlow<BankReturn?>(nu
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState)
         // Ao recriar a atividade, o Android volta a entregar o mesmo intent: o regresso do banco só se trata uma vez.
-        if (savedInstanceState == null) receiveBankReturn(intent)
+        if (savedInstanceState == null) { receiveBankReturn(intent); receiveSummaryRequest(intent) }
         val dao = FinanceDb.get(this).dao()
         setContent { MaterialTheme(colorScheme = lightColorScheme(primary=Green, background=Paper, surface=Color.White)) {
             val model: FinanceModel = viewModel(factory=object: ViewModelProvider.Factory {
@@ -659,6 +659,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receiveBankReturn(intent)
+        receiveSummaryRequest(intent)
+    }
+
+    /** Toque na notificação do resumo semanal: o CarteiraApp abre o e-mail com o resumo (WeeklyBackup). */
+    private fun receiveSummaryRequest(intent: Intent?) {
+        if (intent?.action == WeeklyBackup.ACTION_SUMMARY) WeeklyBackup.openRequest.value = true
     }
 
     private fun receiveBankReturn(intent: Intent?) {
@@ -820,6 +826,17 @@ class MainActivity : ComponentActivity() {
     // Cópia de segurança: todos os dados num ficheiro (Backup.kt), para reinstalar a app ou mudar de telemóvel.
     var restoreCandidate by remember{mutableStateOf<BackupCandidate?>(null)}
     var backupBusy by remember{mutableStateOf(false)}
+    var showWeeklyBackup by remember{mutableStateOf(false)}
+    // Cópia e resumo semanais (WeeklyBackup.kt): volta a marcar a tarefa se se perdeu; abre o e-mail quando a notificação é tocada.
+    LaunchedEffect(Unit){
+        runCatching{WeeklyBackup.schedule(context,replace=false)}
+        WeeklyBackup.openRequest.collect{requested->
+            if(!requested)return@collect
+            WeeklyBackup.openRequest.value=false
+            val error=runCatching{WeeklyBackup.openSummaryEmail(context)}.getOrElse{it.message?:"Não foi possível preparar o resumo."}
+            if(error!=null)android.widget.Toast.makeText(context,error,android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     fun toast(text:String)=android.widget.Toast.makeText(context,text,android.widget.Toast.LENGTH_LONG).show()
     val backupExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
         if(uri!=null) coroutineScope.launch {
@@ -1032,6 +1049,7 @@ class MainActivity : ComponentActivity() {
                             HorizontalDivider();heading("Cópia de segurança")
                             action("Guardar cópia de todos os dados",Icons.Default.Backup,enabled=!backupBusy){backupExporter.launch(backupFileName(System.currentTimeMillis()))}
                             action("Restaurar uma cópia",Icons.Default.Restore,enabled=!backupBusy){backupPicker.launch(arrayOf("*/*"))}
+                            action("Cópia e resumo semanais",Icons.Default.Schedule){showWeeklyBackup=true}
                         }
                         else->{}
                     }
@@ -1189,6 +1207,7 @@ class MainActivity : ComponentActivity() {
     fundNotice?.let{message->
         AlertDialog(onDismissRequest={fundNotice=null},title={Text("Fundos",color=Ink,fontWeight=FontWeight.Bold)},text={Text(message,color=Muted)},confirmButton={TextButton(onClick={fundNotice=null}){Text("OK",color=Green)}})
     }
+    if(showWeeklyBackup) WeeklyBackupDialog{showWeeklyBackup=false}
     bankDialogAccount?.let{account->BankDialog(account,model,budgets,closedKeys,bankLinkVersion){bankDialogAccount=null}}
     restoreCandidate?.let{candidate->
         AlertDialog(

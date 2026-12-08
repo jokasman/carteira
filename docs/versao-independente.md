@@ -77,6 +77,10 @@ Para outra conta da app: ícone do banco dessa conta → **Já autorizei: escolh
   seguro (por exemplo, o Google Drive): tem todos os dados. Para recuperar, **Restaurar uma cópia**. A ligação ao banco
   não vai na cópia: num telemóvel novo, repetir os passos 2 a 4 (o certificado é outro, por isso é preciso carregá-lo
   na aplicação Enable Banking ou registar uma nova).
+- **Cópia e resumo semanais** (recomendado): **Contas** → menu ⋮ → **Cópia e resumo semanais**. Ativar, escrever o
+  e-mail da pessoa e escolher uma pasta (de preferência sincronizada com o Google Drive). À segunda-feira de manhã
+  aparece uma notificação: tocar nela e carregar em **Enviar** no e-mail. Permitir as notificações quando o Android
+  perguntar.
 - **Atualizar**: abrir o mesmo link do passo 1 e instalar por cima. Os dados e a ligação ao banco ficam.
 - **Desligar o banco**: ícone do banco → **Desligar do banco** (revoga a autorização). Para esquecer a aplicação Enable
   Banking: ícone do banco → **A minha aplicação Enable Banking** → **Esquecer esta aplicação**.

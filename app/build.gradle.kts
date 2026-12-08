@@ -15,8 +15,8 @@ android {
         applicationId = "pt.jokasman.carteira"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "1.19.0"
+        versionCode = 48
+        versionName = "1.20.0"
     }
     buildFeatures {
         compose = true
@@ -93,6 +93,8 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    // Cópia e resumo semanais (WeeklyBackup.kt): tarefa de segunda-feira que sobrevive a reinícios do telemóvel.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Testes locais (JVM) da lógica financeira: gradle testDebugUnitTest.
     // O org.json real substitui as versões vazias do android.jar, que só existem para compilar.
