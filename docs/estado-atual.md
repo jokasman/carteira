@@ -1,6 +1,6 @@
 # Estado atual da Carteira
 
-Atualizado em 7 de dezembro de 2026. Última versão publicada: **1.19.0** (versionCode 47), na release `v1.19.0`. No código: **1.20.0** (versionCode 48), com a cópia e o resumo semanais; é publicada quando chegar ao `main`.
+Atualizado em 8 de dezembro de 2026. Última versão publicada: **1.20.0** (versionCode 48), na release `v1.20.0`. No código: **1.20.1** (versionCode 49), com a correção dos movimentos do banco importados em dobro; é publicada quando chegar ao `main`.
 
 ## Repositório e publicação
 
@@ -31,6 +31,7 @@ Atualizado em 7 de dezembro de 2026. Última versão publicada: **1.19.0** (vers
 - 1.18.2: a ligação ao banco termina com o botão **Voltar à Carteira** e só fica concluída no telemóvel que a começou; o espelho no DebtMate mostra o servidor e pede confirmação antes de ligar.
 - 1.19.0: **ligação direta** à Enable Banking com uma aplicação Enable Banking própria (chave no Android Keystore, sem o Worker); **versão independente** (`Carteira-independente.apk`, `pt.jokasman.carteira.independente`) para outras pessoas, que usa sempre a ligação direta; **cópia de segurança** de todos os dados (guardar e restaurar). A base de dados não mudou (v17).
 - 1.20.0: **cópia e resumo semanais** (`WeeklyBackup.kt`, `WeeklyBackupUi.kt`, `WeeklySummary.kt`): à segunda-feira por volta das 8:00 (WorkManager), cópia automática de todos os dados numa pasta escolhida (ficam as últimas 8) e notificação que abre o e-mail com o resumo (orçamentos previsto/usado, saldo dos fundos, movimentos dos orçamentos e dos fundos desde o último resumo). Sem servidor, nas duas versões. A base de dados não mudou (v17).
+- 1.20.1: **movimentos do banco importados em dobro** depois de dividir um movimento ou de voltar a ligar o banco. A chave de cada movimento tem o identificador da conta na sessão da Enable Banking, que muda quando se volta a ligar o banco; nesse caso só o valor servia para reconhecer o movimento, e um movimento dividido já não tinha o mesmo valor. Agora (`BankImportMatch.kt`, testado): os repetidos comparam-se pela chave sem esse identificador; as partes de um movimento dividido ficam com a mesma chave e um sufixo `#…` e conta a soma delas; um pendente dividido é confirmado em todas as partes (também pelo id do banco, mesmo que o valor mude); os pendentes de ligações antigas também são confirmados; os movimentos já gravados comparam-se desde o mais antigo que o banco devolver. Os repetidos que já foram importados têm de ser apagados à mão.
 
 ## Fluxo de classificação e liquidação
 
