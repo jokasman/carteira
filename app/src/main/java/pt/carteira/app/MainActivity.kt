@@ -1639,13 +1639,15 @@ class MainActivity : ComponentActivity() {
                             val month=currentMonthStart(row.date)
                             val options=budgets.filter{budgetVisibleInMonth(it,month)&&(it.id to month) !in closedKeys}
                             var menu by remember(key){mutableStateOf(false)}
-                            Row(Modifier.fillMaxWidth().background(if(included[key]==true)Color.White else Color(0xFFF0F2EF),RoundedCornerShape(12.dp)).padding(6.dp),verticalAlignment=Alignment.Top){
+                            val current=if(row.kind=="Despesa")options.firstOrNull{it.id==chosenBudget[key]} else null
+                            // Borda verde: vai ser importado já com orçamento (sugerido ou escolhido aqui).
+                            val budgeted=included[key]==true&&current!=null
+                            Row(Modifier.fillMaxWidth().background(if(included[key]==true)Color.White else Color(0xFFF0F2EF),RoundedCornerShape(12.dp)).border(if(budgeted)3.dp else 0.dp,if(budgeted)Green else Color.Transparent,RoundedCornerShape(12.dp)).padding(6.dp),verticalAlignment=Alignment.Top){
                                 Checkbox(included[key]==true,{included[key]=it},enabled=!busy)
                                 Column(Modifier.weight(1f)){
                                     Text(row.title,color=Ink,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.bodyMedium)
                                     Text("${dayFormat.format(Date(row.date))} · ${if(row.kind=="Despesa")"−" else "+"}${money(row.amount)}"+(if(row.importKey?.startsWith("ebp:")==true)" · pendente" else ""),color=if(row.kind=="Despesa")Coral else Green,style=MaterialTheme.typography.labelSmall)
                                     if(row.kind=="Despesa") Box{
-                                        val current=options.firstOrNull{it.id==chosenBudget[key]}
                                         TextButton(onClick={menu=true},enabled=!busy&&included[key]==true,contentPadding=PaddingValues(horizontal=0.dp,vertical=0.dp)){
                                             Text((current?.name?:"Sem orçamento")+" ▾",color=if(current==null)Muted else Green,style=MaterialTheme.typography.labelMedium)
                                         }
