@@ -16,7 +16,7 @@ explicadas ao utilizador, no `README.md`. Mantém este ficheiro atualizado quand
 - Duas versões do mesmo código (*product flavors*): **principal** (`pt.jokasman.carteira`, a do dono) e
   **independente** (`pt.jokasman.carteira.independente`, para outras pessoas; banco sempre pela aplicação Enable
   Banking da própria pessoa).
-- Versão atual: `versionName`/`versionCode` em `app/build.gradle.kts` (1.20.1 / 49). Base de dados Room v17.
+- Versão atual: `versionName`/`versionCode` em `app/build.gradle.kts` (1.20.2 / 50). Base de dados Room v17.
 
 ## Mapa dos ficheiros
 
